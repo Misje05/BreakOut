@@ -1,0 +1,4 @@
+currency,nok
+# Faste valutakurser til NOK for selskaper som rapporterer i annen valuta (se currency i key-figures.csv).
+# Oppdater av og til. NOK er alltid 1. Satt 14.12.2026 (xe.com/currency.wiki: ca. 10,02–10,07).
+USD,10.05

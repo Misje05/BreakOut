@@ -1,0 +1,61 @@
+ticker,name
+# EODHD gratisplan gir 20 kall per dag (1 kall per aksje), så maks 20 aksjer kan være aktive.
+# Med betalt plan: fjern "# " foran aksjene du vil ha med.
+# Utvalg av aksjer på Oslo Børs (ikke komplett). Rediger fritt: api-tjenesten synkroniserer listen ved oppstart.
+# Tickere som fjernes her deaktiveres (historikken beholdes). Linjer som starter med # ignoreres.
+AFG,AF Gruppen
+AKER,Aker
+AKRBP,Aker BP
+# AKSO,Aker Solutions
+# ATEA,Atea
+# AUSS,Austevoll Seafood
+# AUTO,AutoStore Holdings
+# BAKKA,Bakkafrost
+# BNOR,BlueNord
+# BORR,Borr Drilling
+# BOUV,Bouvet
+# BWLPG,BW LPG
+DNB,DNB Bank
+# DNO,DNO
+# DOFG,DOF Group
+# ELK,Elkem
+# ELO,Elopak
+# ENTRA,Entra
+# EPR,Europris
+EQNR,Equinor
+FRO,Frontline
+GJF,Gjensidige Forsikring
+# GSF,Grieg Seafood
+# HAFNI,Hafnia
+# HAUTO,Höegh Autoliners
+# HEX,Hexagon Composites
+# KID,Kid
+# KIT,Kitron
+KOG,Kongsberg Gruppen
+# LSG,Lerøy Seafood Group
+# MING,SpareBank 1 SMN
+MOWI,Mowi
+# MPCC,MPC Container Ships
+# MULTI,Multiconsult
+NAS,Norwegian Air Shuttle
+# NEL,Nel
+NHY,Norsk Hydro
+# NOD,Nordic Semiconductor
+# NONG,SpareBank 1 Nord-Norge
+# OET,Okeanis Eco Tankers
+# OKEA,OKEA
+ORK,Orkla
+# PROT,Protector Forsikring
+SALM,SalMar
+# SATS,SATS
+# SCATC,Scatec
+SBNOR,Sparebanken Norge
+STB,Storebrand
+SUBC,Subsea 7
+TEL,Telenor
+# TGS,TGS
+TOM,Tomra Systems
+VAR,Vår Energi
+# VEI,Veidekke
+# WAWI,Wallenius Wilhelmsen
+YAR,Yara International

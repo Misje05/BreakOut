@@ -1,0 +1,13 @@
+Første versjon av Breakout: screener for Oslo Børs
+
+- Regelmotor med 11 betingelser og overgangsvarsler
+  (bare ikke-match → match), med 44 tester
+- Webapp (ASP.NET) med innlogging, strategibygger,
+  signaler og aksjeliste
+- Worker med daglig screening hverdager kl. 17:30
+  og manuell kjøring
+- Kursdata fra EODHD (gratisplan, egen nøkkel, maks 20 aksjer)
+- Nøkkeltall regnet ut fra key-figures.csv og fx-rates.csv
+- Postgres med EF Core-migreringer
+- Docker Compose-oppsett og CI-workflow for bygg og test
+- Lisens AGPL-3.0

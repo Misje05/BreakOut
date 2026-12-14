@@ -1,0 +1,28 @@
+ticker,shares,eps_ttm,dividend_per_share,currency,source
+# Nøkkeltall du vedlikeholder selv. Breakout regner ut markedsverdi, P/E og utbytteavkastning med siste sluttkurs:
+#   markedsverdi = kurs × shares · P/E = kurs / eps_ttm · utbytte = dividend_per_share / kurs
+# eps_ttm og dividend_per_share gjelder siste 12 måneder, i valutaen i currency (kurs fra data/fx-rates.csv).
+# Oppdater etter hver kvartalsrapport. Tomt felt = ukjent (regelen gir da «mangler data», aldri treff).
+# Filen leses på nytt ved hver screening, så endringer trenger ingen omstart.
+#
+# Fylt inn 14.12.2026 fra stockanalysis.com (EPS og utbytte omregnet til NOK der). Antall aksjer fra selskapsmeldinger der det er nevnt.
+AFG,114040000,11.96,11.00,NOK,stockanalysis 2026-12-14
+AKER,73830000,375.61,55.50,NOK,stockanalysis 2026-12-14 (EPS inkl. engangsgevinster: P/E misvisende lav)
+AKRBP,630730000,32.19,24.34,NOK,stockanalysis 2026-12-14
+DNB,1470473694,27.24,18.00,NOK,1 477 604 985 aksjer minus 7 131 291 tilbakekjøpt (DNB uke 50); EPS stockanalysis 2026-12-14
+EQNR,2370000000,46.04,15.26,NOK,stockanalysis 2026-12-14
+FRO,222620000,9.38,7.57,USD,stockanalysis NYSE 2026-12-14 (rapporterer i USD)
+GJF,499970000,14.20,14.50,NOK,stockanalysis 2026-12-14
+KOG,879560000,8.10,5.70,NOK,stockanalysis 2026-12-14
+MOWI,527290596,15.40,6.15,NOK,generalforsamling 3.6.2026; EPS stockanalysis 2026-12-14
+NAS,1050000000,0.86,1.60,NOK,stockanalysis 2026-12-14
+NHY,1965278330,6.59,3.00,NOK,per 30.9.2026; EPS stockanalysis 2026-12-14
+ORK,961730000,7.10,6.00,NOK,stockanalysis 2026-12-14
+SALM,135440000,24.08,10.00,NOK,stockanalysis 2026-12-14
+SBNOR,173230000,15.91,12.00,NOK,stockanalysis 2026-12-14 (egenkapitalbevis: markedsverdi gjelder bare bevisene)
+STB,417290000,10.60,5.40,NOK,stockanalysis 2026-12-14
+SUBC,296150000,23.30,13.00,NOK,stockanalysis 2026-12-14
+TEL,1354756173,13.66,9.70,NOK,des. 2026; EPS stockanalysis 2026-12-14
+TOM,295700000,3.39,2.15,NOK,stockanalysis 2026-12-14
+VAR,2750000000,5.59,4.89,NOK,stockanalysis 2026-12-14
+YAR,254730000,53.08,22.00,NOK,stockanalysis 2026-12-14

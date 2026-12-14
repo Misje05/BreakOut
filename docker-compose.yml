@@ -1,0 +1,69 @@
+# Breakout – self-hosted stock screener.
+# Run from the repository folder:  docker compose up -d --build
+# Only the web app is published (port 8080 on the home network). All other traffic goes outbound.
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: breakout
+      POSTGRES_USER: breakout
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U breakout -d breakout"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: src/Breakout.Api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Default: Host=db;Database=breakout;Username=breakout;Password=${POSTGRES_PASSWORD}
+      Auth__AdminPassword: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+    # Optional: mount your own universe file instead of the built-in one.
+    # volumes:
+    #   - ./data/oslo-universe.csv:/app/data/oslo-universe.csv:ro
+
+  worker:
+    build:
+      context: .
+      dockerfile: src/Breakout.Worker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Default: Host=db;Database=breakout;Username=breakout;Password=${POSTGRES_PASSWORD}
+      Telegram__BotToken: ${TELEGRAM_BOT_TOKEN:-}
+      Telegram__AllowedChatIds: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
+      MarketData__Provider: ${MARKETDATA_PROVIDER:-demo}
+      MarketData__CsvDirectory: /app/data/csv
+      MarketData__ApiKey: ${EODHD_API_KEY:-}
+      MarketData__DailyCallLimit: ${EODHD_DAILY_CALL_LIMIT:-20}
+      MarketData__FetchFundamentals: ${EODHD_FETCH_FUNDAMENTALS:-false}
+      Screening__RunAt: ${SCREENING_RUN_AT:-17:30}
+      TZ: Europe/Oslo
+    volumes:
+      # key-figures.csv, fx-rates.csv (and csv/ when MARKETDATA_PROVIDER=csv). Read on every run: edits need no rebuild.
+      - ./data:/app/data:ro
+
+  web:
+    build:
+      context: web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:80"
+
+volumes:
+  db-data:
