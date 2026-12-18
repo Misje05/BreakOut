@@ -29,9 +29,17 @@ services:
     environment:
       ConnectionStrings__Default: Host=db;Database=breakout;Username=breakout;Password=${POSTGRES_PASSWORD}
       Auth__AdminPassword: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
-    # Optional: mount your own universe file instead of the built-in one.
-    # volumes:
-    #   - ./data/oslo-universe.csv:/app/data/oslo-universe.csv:ro
+      # No API key here: the api only needs these to check the universe against the quota and estimate calls.
+      MarketData__Provider: ${MARKETDATA_PROVIDER:-demo}
+      MarketData__DailyCallLimit: ${EODHD_DAILY_CALL_LIMIT:-20}
+      MarketData__FetchFundamentals: ${EODHD_FETCH_FUNDAMENTALS:-false}
+      TZ: Europe/Oslo
+    volumes:
+      # Your own key figures, used to show current matches (/api/strategies/{id}/matches) with fresh numbers.
+      - ./data/key-figures.csv:/app/data/key-figures.csv:ro
+      - ./data/fx-rates.csv:/app/data/fx-rates.csv:ro
+      # Optional: mount your own universe file instead of the built-in one.
+      # - ./data/oslo-universe.csv:/app/data/oslo-universe.csv:ro
 
   worker:
     build:

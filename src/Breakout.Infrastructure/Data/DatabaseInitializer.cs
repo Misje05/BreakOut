@@ -43,10 +43,12 @@ public static class DatabaseInitializer
     }
 
     /// <summary>
-    /// Syncs the instrument universe with a CSV file (<c>ticker,name</c>): adds new tickers, updates names,
-    /// reactivates listed ones and deactivates tickers no longer in the file. History is kept.
+    /// Syncs the instrument universe with a CSV file (<c>ticker,name[,group]</c>, see <see cref="UniverseFile"/>):
+    /// adds new tickers, updates names and groups, reactivates listed ones and deactivates tickers no longer in the
+    /// file. History is kept. Warns if a group needs more provider calls per day than the plan allows.
     /// </summary>
-    public static async Task SeedUniverseAsync(BreakoutDbContext db, string path, ILogger log, CancellationToken ct)
+    public static async Task SeedUniverseAsync(BreakoutDbContext db, string path, int dailyCallLimit, int callsPerInstrument,
+        ILogger log, CancellationToken ct)
     {
         if (!File.Exists(path))
         {
@@ -54,33 +56,30 @@ public static class DatabaseInitializer
             return;
         }
 
-        var rows = (await File.ReadAllLinesAsync(path, ct))
-            .Skip(1)
-            .Select(l => l.Trim())
-            .Where(l => l.Length > 0 && !l.StartsWith('#'))
-            .Select(l => l.Split(',', 2))
-            .Where(f => f.Length == 2)
-            .Select(f => (Ticker: f[0].Trim().ToUpperInvariant(), Name: f[1].Trim()))
-            .DistinctBy(r => r.Ticker)
-            .ToList();
+        var parsed = UniverseFile.Parse(await File.ReadAllLinesAsync(path, ct));
+        foreach (var w in parsed.Warnings) log.LogWarning("Universe file: {Warning}", w);
+        foreach (var w in UniverseFile.CheckQuota(parsed.Rows, dailyCallLimit, callsPerInstrument))
+            log.LogWarning("UNIVERSE OVER QUOTA: {Warning} Move stocks to another group in {Path}.", w, path);
 
         var existing = await db.Instruments.Where(i => i.Exchange == "OSL").ToDictionaryAsync(i => i.Ticker, ct);
-        foreach (var (ticker, name) in rows)
+        foreach (var row in parsed.Rows)
         {
-            if (existing.Remove(ticker, out var instrument))
+            if (existing.Remove(row.Ticker, out var instrument))
             {
-                instrument.Name = name;
+                instrument.Name = row.Name;
                 instrument.IsActive = true;
+                instrument.ScreeningGroup = row.Group;
             }
             else
             {
-                db.Instruments.Add(new Instrument { Ticker = ticker, Name = name, Exchange = "OSL" });
+                db.Instruments.Add(new Instrument { Ticker = row.Ticker, Name = row.Name, Exchange = "OSL", ScreeningGroup = row.Group });
             }
         }
         foreach (var removed in existing.Values) removed.IsActive = false;
 
         await db.SaveChangesAsync(ct);
-        log.LogInformation("Universe: {Count} active instruments from {Path}", rows.Count, path);
+        log.LogInformation("Universe: {Count} active instruments from {Path} ({Groups})", parsed.Rows.Count, path,
+            string.Join(", ", ScreeningGroups.All.Select(g => $"{g.Code()} {parsed.Rows.Count(r => r.Group == g)}")));
     }
 
     /// <summary>Adds the built-in strategy templates once (inactive), so users have something to start from.</summary>

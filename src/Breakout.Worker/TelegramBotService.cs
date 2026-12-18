@@ -1,19 +1,24 @@
 using System.Text;
+using Breakout.Core.Commands;
+using Breakout.Core.Domain;
 using Breakout.Core.Screening;
 using Breakout.Infrastructure;
 using Breakout.Infrastructure.Data;
+using Breakout.Infrastructure.Screening;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Telegram.Bot;
 using Telegram.Bot.Polling;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
+using Telegram.Bot.Types.ReplyMarkups;
 
 namespace Breakout.Worker;
 
 /// <summary>
 /// Telegram bot using long polling, so the host needs no open ports. Only whitelisted chat IDs are answered;
-/// everything else is ignored silently.
+/// everything else is ignored silently. Commands that need a strategy show one inline button per strategy
+/// when given no argument.
 /// </summary>
 public sealed class TelegramBotService(
     ITelegramBotClient bot,
@@ -26,10 +31,18 @@ public sealed class TelegramBotService(
         "Breakout – kommandoer:\n" +
         "/strategier – vis strategier og regler\n" +
         "/signaler – siste signaler\n" +
-        "/pause <strategi> – sett en strategi på pause\n" +
-        "/fortsett <strategi> – aktiver en strategi igjen\n" +
-        "/kjor – kjør screening nå\n\n" +
+        "/matcher [strategi] – aksjer som matcher nå\n" +
+        "/pause [strategi] – sett en strategi på pause\n" +
+        "/fortsett [strategi] – aktiver en strategi igjen\n" +
+        "/kjor [strategi] – kjør screening nå (dagens gruppe, eller velg gruppe)\n\n" +
+        "Uten strategi får du knapper å velge fra.\n\n" +
         "Breakout er et screeningverktøy og gir ikke investeringsråd.";
+
+    /// <summary>One or more messages; the keyboard goes under the last one.</summary>
+    private sealed record Reply(IReadOnlyList<string> Texts, InlineKeyboardMarkup? Keyboard = null)
+    {
+        public Reply(string text, InlineKeyboardMarkup? keyboard = null) : this([text], keyboard) { }
+    }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -44,6 +57,7 @@ public sealed class TelegramBotService(
             [
                 new BotCommand { Command = "strategier", Description = "Vis strategier" },
                 new BotCommand { Command = "signaler", Description = "Siste signaler" },
+                new BotCommand { Command = "matcher", Description = "Aksjer som matcher nå" },
                 new BotCommand { Command = "pause", Description = "Pause en strategi" },
                 new BotCommand { Command = "fortsett", Description = "Aktiver en strategi" },
                 new BotCommand { Command = "kjor", Description = "Kjør screening nå" },
@@ -65,7 +79,11 @@ public sealed class TelegramBotService(
                         log.LogWarning("Telegram polling error: {Message}", ex.Message);
                         return Task.CompletedTask;
                     },
-                    new ReceiverOptions { AllowedUpdates = [UpdateType.Message], DropPendingUpdates = true },
+                    new ReceiverOptions
+                    {
+                        AllowedUpdates = [UpdateType.Message, UpdateType.CallbackQuery],
+                        DropPendingUpdates = true,
+                    },
                     ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -76,39 +94,127 @@ public sealed class TelegramBotService(
         }
     }
 
-    private async Task HandleUpdate(ITelegramBotClient client, Update update, CancellationToken ct)
+    private Task HandleUpdate(ITelegramBotClient client, Update update, CancellationToken ct) => update switch
     {
-        if (update.Message is not { Text: { } text } message) return;
+        { Message: { Text: { } text } message } => HandleMessage(client, message, text, ct),
+        { CallbackQuery: { } callback } => HandleCallback(client, callback, ct),
+        _ => Task.CompletedTask,
+    };
+
+    private bool IsAllowed(long chatId, string kind)
+    {
+        if (options.Value.ParsedChatIds.Contains(chatId)) return true;
+        // Logged so the owner can find their own chat ID during setup. The content is not logged.
+        log.LogInformation("Ignored {Kind} from non-whitelisted chat {ChatId}", kind, chatId);
+        return false;
+    }
+
+    private async Task HandleMessage(ITelegramBotClient client, Message message, string text, CancellationToken ct)
+    {
         var chatId = message.Chat.Id;
-        if (!options.Value.ParsedChatIds.Contains(chatId))
-        {
-            // Logged so the owner can find their own chat ID during setup. The message text is not logged.
-            log.LogInformation("Ignored message from non-whitelisted chat {ChatId}", chatId);
-            return;
-        }
+        if (!IsAllowed(chatId, "message")) return;
 
         var (command, arg) = Parse(text);
-        string reply;
+        Reply reply;
         try
         {
             reply = command switch
             {
-                "/start" or "/hjelp" or "/help" => Help,
+                "/start" or "/hjelp" or "/help" => new Reply(Help),
                 "/strategier" => await ListStrategies(ct),
-                "/signaler" => await ListSignals(ct),
-                "/pause" => await SetActive(arg, false, ct),
-                "/fortsett" => await SetActive(arg, true, ct),
-                "/kjor" or "/kjør" => await RequestRun(ct),
-                _ => "Ukjent kommando.\n\n" + Help,
+                "/signaler" => new Reply(await ListSignals(ct)),
+                "/matcher" => await MatchesByName(arg, ct),
+                "/pause" => await SetActiveByName(arg, false, ct),
+                "/fortsett" => await SetActiveByName(arg, true, ct),
+                "/kjor" or "/kjør" => await RunByName(arg, ct),
+                _ => new Reply("Ukjent kommando.\n\n" + Help),
             };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             log.LogError(ex, "Telegram command {Command} failed", command);
-            reply = "Noe gikk galt. Se loggen til workeren.";
+            reply = new Reply("Noe gikk galt. Se loggen til workeren.");
         }
 
-        await client.SendMessage(chatId, reply, cancellationToken: ct);
+        for (var i = 0; i < reply.Texts.Count; i++)
+            await client.SendMessage(chatId, reply.Texts[i],
+                replyMarkup: i == reply.Texts.Count - 1 ? reply.Keyboard : null, cancellationToken: ct);
+    }
+
+    private async Task HandleCallback(ITelegramBotClient client, CallbackQuery callback, CancellationToken ct)
+    {
+        // Buttons only exist on messages the bot sent; fall back to the user ID (same as the chat ID in a private chat).
+        var chatId = callback.Message?.Chat.Id ?? callback.From.Id;
+        if (!IsAllowed(chatId, "button press"))
+        {
+            // Answer anyway so the client stops its loading spinner, but say nothing.
+            await TryAnswer(client, callback.Id, null, ct);
+            return;
+        }
+
+        var data = BotCallback.TryParse(callback.Data);
+        var isMatchList = data?.Action is BotCallback.Matches or BotCallback.ShowMatches;
+        // Buttons under /strategier stay usable; one-off choice prompts are replaced by the result.
+        var replaceButtons = data?.Action != BotCallback.ShowMatches;
+        Reply result;
+        try
+        {
+            result = data switch
+            {
+                null => new Reply("Ukjent knapp. Prøv kommandoen på nytt."),
+                { Action: BotCallback.Run, Argument: BotCallback.AllActive } => new Reply(await RequestRun(null, null, ct)),
+                { Action: BotCallback.Run, StrategyId: { } id } => new Reply(await RunStrategy(id, ct)),
+                { Action: BotCallback.Pause, StrategyId: { } id } => new Reply(await SetActiveById(id, false, ct)),
+                { Action: BotCallback.Resume, StrategyId: { } id } => new Reply(await SetActiveById(id, true, ct)),
+                { Action: BotCallback.Matches or BotCallback.ShowMatches, Argument: BotCallback.AllActive } => await ShowMatches(null, ct),
+                { Action: BotCallback.Matches or BotCallback.ShowMatches, StrategyId: { } id } => await ShowMatches(id, ct),
+                { Action: BotCallback.ChooseGroup, Group: { } g } => await ConfirmGroup(g, ct),
+                { Action: BotCallback.RunGroup, Group: { } g } => new Reply(await RequestRun(null, g, ct)),
+                { Action: BotCallback.Cancel } => new Reply("Avbrutt."),
+                _ => new Reply("Ukjent knapp. Prøv kommandoen på nytt."),
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogError(ex, "Telegram button {Action} failed", data?.Action);
+            result = new Reply("Noe gikk galt. Se loggen til workeren.");
+        }
+
+        // Short status texts also go in the toast; match lists only in the chat.
+        var toast = !isMatchList && result.Keyboard is null && result.Texts is [{ Length: <= 200 } only] ? only : null;
+        await TryAnswer(client, callback.Id, toast, ct);
+
+        var next = 0;
+        // Replace the button message with the result so the same button cannot be pressed twice.
+        if (replaceButtons && callback.Message is { } original)
+        {
+            try
+            {
+                await client.EditMessageText(original.Chat.Id, original.MessageId, result.Texts[0],
+                    replyMarkup: result.Texts.Count == 1 ? result.Keyboard : null, cancellationToken: ct);
+                next = 1;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogDebug("Could not edit button message: {Message}", ex.Message);
+            }
+        }
+        for (var i = next; i < result.Texts.Count; i++)
+            await client.SendMessage(chatId, result.Texts[i],
+                replyMarkup: i == result.Texts.Count - 1 ? result.Keyboard : null, cancellationToken: ct);
+    }
+
+    private async Task TryAnswer(ITelegramBotClient client, string callbackId, string? text, CancellationToken ct)
+    {
+        try
+        {
+            await client.AnswerCallbackQuery(callbackId, text, cancellationToken: ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Expires after ~15 s; harmless.
+            log.LogDebug("AnswerCallbackQuery failed: {Message}", ex.Message);
+        }
     }
 
     private static (string Command, string Arg) Parse(string text)
@@ -119,12 +225,22 @@ public sealed class TelegramBotService(
         return (command, parts.Length > 1 ? parts[1] : "");
     }
 
-    private async Task<string> ListStrategies(CancellationToken ct)
+    private static InlineKeyboardMarkup StrategyButtons(IEnumerable<Strategy> strategies, string action, string? extraLabel = null, string? extraArgument = null)
+    {
+        var rows = strategies
+            .Select(s => new[] { InlineKeyboardButton.WithCallbackData(s.Name, BotCallback.ForStrategy(action, s.Id).ToString()) })
+            .ToList();
+        if (extraLabel is not null && extraArgument is not null)
+            rows.Add([InlineKeyboardButton.WithCallbackData(extraLabel, new BotCallback(action, extraArgument).ToString())]);
+        return new InlineKeyboardMarkup(rows);
+    }
+
+    private async Task<Reply> ListStrategies(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BreakoutDbContext>();
         var strategies = await db.Strategies.Include(s => s.Conditions).OrderBy(s => s.Name).ToListAsync(ct);
-        if (strategies.Count == 0) return "Ingen strategier ennå. Lag en i webappen.";
+        if (strategies.Count == 0) return new Reply("Ingen strategier ennå. Lag en i webappen.");
 
         var matching = await db.StrategyMatchStates.Where(s => s.IsMatching)
             .GroupBy(s => s.StrategyId).Select(g => new { g.Key, Count = g.Count() })
@@ -137,33 +253,104 @@ public sealed class TelegramBotService(
             if (s.IsActive) sb.Append($" – {matching.GetValueOrDefault(s.Id)} treff nå");
             sb.Append($"\n{SignalFormatter.DescribeStrategy(s)}");
         }
-        return sb.ToString();
+
+        // One "show matches" button per active strategy with at least one match.
+        var buttons = strategies.Where(s => s.IsActive && matching.GetValueOrDefault(s.Id) > 0)
+            .Select(s => new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"🔎 Vis treff: {s.Name} ({matching[s.Id]})",
+                    BotCallback.ForStrategy(BotCallback.ShowMatches, s.Id).ToString()),
+            })
+            .ToList();
+        return new Reply(sb.ToString(), buttons.Count == 0 ? null : new InlineKeyboardMarkup(buttons));
+    }
+
+    private async Task<Reply> MatchesByName(string name, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<BreakoutDbContext>();
+            var active = await db.Strategies.Where(s => s.IsActive).OrderBy(s => s.Name).ToListAsync(ct);
+            if (active.Count == 0) return new Reply("Ingen aktive strategier. Aktiver en med /fortsett.");
+            return new Reply("Hvilken strategi vil du se treff for?",
+                StrategyButtons(active, BotCallback.Matches, "Alle aktive", BotCallback.AllActive));
+        }
+
+        List<Strategy> found;
+        await using (var scope = scopes.CreateAsyncScope())
+            found = await StrategyCommands.FindByNameAsync(scope.ServiceProvider.GetRequiredService<BreakoutDbContext>(), name, ct);
+        return found.Count switch
+        {
+            0 => new Reply($"Fant ingen strategi som heter «{name}». Se /strategier."),
+            > 1 => new Reply("Flere strategier passer. Velg én:", StrategyButtons(found, BotCallback.Matches)),
+            _ => await ShowMatches(found[0].Id, ct),
+        };
+    }
+
+    /// <summary>Current matches for one strategy, or all active ones when <paramref name="strategyId"/> is null.</summary>
+    private async Task<Reply> ShowMatches(int? strategyId, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<CurrentMatchService>();
+        if (strategyId is { } id)
+        {
+            var one = await service.GetAsync(id, ct);
+            return one is null ? new Reply("Strategien finnes ikke lenger.") : new Reply(MatchListFormatter.Chunk([one.Format()]));
+        }
+
+        var all = await service.GetActiveAsync(ct);
+        return all.Count == 0
+            ? new Reply("Ingen aktive strategier. Aktiver en med /fortsett.")
+            : new Reply(MatchListFormatter.Chunk(all.Select(m => m.Format())));
     }
 
     private async Task<string> ListSignals(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BreakoutDbContext>();
-        var signals = await db.Signals.OrderByDescending(s => s.TriggeredAt).Take(10).ToListAsync(ct);
+        var signals = await db.Signals.OrderByDescending(s => s.TriggeredAt).ThenByDescending(s => s.Id).Take(10).ToListAsync(ct);
         if (signals.Count == 0) return "Ingen signaler ennå.";
-        return "Siste signaler:\n" + string.Join("\n", signals.Select(s => $"• {s.TradingDate:dd.MM}: {s.Message}"));
+        // 📋 = part of a strategy's first overview, not a new breakout.
+        return "Siste signaler:\n" + string.Join("\n", signals.Select(s => $"{(s.IsInitial ? "📋" : "•")} {s.TradingDate:dd.MM}: {s.Message}")) +
+               (signals.Any(s => s.IsInitial) ? "\n\n📋 = første oversikt da strategien ble aktivert" : "");
     }
 
-    private async Task<string> SetActive(string name, bool active, CancellationToken ct)
+    private async Task<Reply> SetActiveByName(string name, bool active, CancellationToken ct)
     {
-        var verb = active ? "fortsett" : "pause";
-        if (string.IsNullOrWhiteSpace(name)) return $"Skriv navnet på strategien, f.eks. /{verb} Fallen kjempe";
-
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BreakoutDbContext>();
-        var found = await StrategyCommands.FindByNameAsync(db, name, ct);
-        switch (found.Count)
+
+        if (string.IsNullOrWhiteSpace(name))
         {
-            case 0: return $"Fant ingen strategi som heter «{name}». Se /strategier.";
-            case > 1: return "Flere strategier passer:\n" + string.Join("\n", found.Select(s => "• " + s.Name)) + "\nSkriv hele navnet.";
+            // Show only the strategies the command can change.
+            var candidates = await db.Strategies.Where(s => s.IsActive != active).OrderBy(s => s.Name).ToListAsync(ct);
+            if (candidates.Count == 0)
+                return new Reply(active ? "Alle strategier er allerede aktive." : "Ingen aktive strategier å pause.");
+            return new Reply(active ? "Hvilken strategi skal aktiveres?" : "Hvilken strategi skal på pause?",
+                StrategyButtons(candidates, active ? BotCallback.Resume : BotCallback.Pause));
         }
 
-        var strategy = found[0];
+        var found = await StrategyCommands.FindByNameAsync(db, name, ct);
+        return found.Count switch
+        {
+            0 => new Reply($"Fant ingen strategi som heter «{name}». Se /strategier."),
+            > 1 => new Reply("Flere strategier passer. Velg én:",
+                StrategyButtons(found, active ? BotCallback.Resume : BotCallback.Pause)),
+            _ => new Reply(await ApplyActive(db, found[0], active, ct)),
+        };
+    }
+
+    private async Task<string> SetActiveById(int id, bool active, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BreakoutDbContext>();
+        var strategy = await db.Strategies.FirstOrDefaultAsync(s => s.Id == id, ct);
+        return strategy is null ? "Strategien finnes ikke lenger." : await ApplyActive(db, strategy, active, ct);
+    }
+
+    private async Task<string> ApplyActive(BreakoutDbContext db, Strategy strategy, bool active, CancellationToken ct)
+    {
         if (strategy.IsActive == active) return $"{strategy.Name} er allerede {(active ? "aktiv" : "pauset")}.";
         strategy.IsActive = active;
         strategy.UpdatedAt = clock.GetUtcNow();
@@ -171,12 +358,78 @@ public sealed class TelegramBotService(
         return active ? $"▶️ {strategy.Name} er aktiv igjen." : $"⏸ {strategy.Name} er satt på pause.";
     }
 
-    private async Task<string> RequestRun(CancellationToken ct)
+    private async Task<Reply> RunByName(string name, CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BreakoutDbContext>();
-        StrategyCommands.RequestManualRun(db, clock);
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            var active = await db.Strategies.Where(s => s.IsActive).OrderBy(s => s.Name).ToListAsync(ct);
+            if (active.Count == 0) return new Reply("Ingen aktive strategier. Aktiver en med /fortsett.");
+
+            var estimator = scope.ServiceProvider.GetRequiredService<CallEstimator>();
+            var today = estimator.TodayGroup();
+            var estimate = await estimator.EstimateAsync(today, ct);
+            var keyboard = StrategyButtons(active, BotCallback.Run, "Alle aktive", BotCallback.AllActive)
+                .InlineKeyboard.Select(r => r.ToArray()).ToList();
+            // Other groups run all active strategies after a confirmation showing the call estimate.
+            keyboard.Add(ScreeningGroups.All
+                .Select(g => InlineKeyboardButton.WithCallbackData(g.Label(), BotCallback.ForGroup(BotCallback.ChooseGroup, g).ToString()))
+                .ToArray());
+            return new Reply(
+                $"Dagens gruppe er {today.Label().ToLowerInvariant()}.\n{estimate.Describe()}\n\n" +
+                "Velg strategi for dagens gruppe, eller en gruppe nederst.",
+                new InlineKeyboardMarkup(keyboard));
+        }
+
+        var found = await StrategyCommands.FindByNameAsync(db, name, ct);
+        return found.Count switch
+        {
+            0 => new Reply($"Fant ingen strategi som heter «{name}». Se /strategier."),
+            > 1 => new Reply("Flere strategier passer. Velg én:", StrategyButtons(found, BotCallback.Run)),
+            _ => new Reply(await RunStrategy(found[0].Id, ct)),
+        };
+    }
+
+    /// <summary>Asks to confirm a run of <paramref name="group"/>, showing calls needed and left today.</summary>
+    private async Task<Reply> ConfirmGroup(ScreeningGroup group, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var estimate = await scope.ServiceProvider.GetRequiredService<CallEstimator>().EstimateAsync(group, ct);
+        return new Reply($"Kjør alle aktive strategier for {group.GroupName()}?\n{estimate.Describe()}",
+            new InlineKeyboardMarkup(new[]
+            {
+                InlineKeyboardButton.WithCallbackData($"Kjør {group.Label().ToLowerInvariant()}", BotCallback.ForGroup(BotCallback.RunGroup, group).ToString()),
+                InlineKeyboardButton.WithCallbackData("Avbryt", new BotCallback(BotCallback.Cancel, "0").ToString()),
+            }));
+    }
+
+    private async Task<string> RunStrategy(int id, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BreakoutDbContext>();
+        var strategy = await db.Strategies.FirstOrDefaultAsync(s => s.Id == id, ct);
+        if (strategy is null) return "Strategien finnes ikke lenger.";
+        // A paused strategy does not alert, so screening it would only be confusing.
+        if (!strategy.IsActive) return $"{strategy.Name} er pauset. Aktiver den først med /fortsett.";
+        return await RequestRun(strategy, null, ct);
+    }
+
+    /// <param name="group">Null means today's group.</param>
+    private async Task<string> RequestRun(Strategy? strategy, ScreeningGroup? group, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BreakoutDbContext>();
+        if (await db.ScreeningRuns.AnyAsync(r => r.Status == ScreeningRunStatus.Pending || r.Status == ScreeningRunStatus.Running, ct))
+            return "En screening står allerede i kø eller kjører. Prøv igjen om litt.";
+
+        var estimator = scope.ServiceProvider.GetRequiredService<CallEstimator>();
+        var g = group ?? estimator.TodayGroup();
+        var estimate = await estimator.EstimateAsync(g, ct);
+        StrategyCommands.RequestManualRun(db, clock, g, strategy?.Id);
         await db.SaveChangesAsync(ct);
-        return "Screening er lagt i kø. Du får varsel hvis noe nytt matcher.";
+        var what = strategy is null ? "alle aktive strategier" : strategy.Name;
+        return $"Screening av {what} for {g.GroupName()} er lagt i kø. Du får varsel hvis noe nytt matcher.\n{estimate.Describe()}";
     }
 }

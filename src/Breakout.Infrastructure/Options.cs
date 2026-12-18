@@ -38,12 +38,21 @@ public sealed class MarketDataOptions
     public int RequestDelayMs { get; set; } = 500;
     /// <summary>How far back to fetch the first time an instrument is loaded.</summary>
     public int InitialHistoryDays { get; set; } = 800;
+
+    /// <summary>Provider calls one instrument costs per update: 1 for EODHD prices (+10 with fundamentals), 0 for demo/csv.</summary>
+    public int CallsPerInstrument =>
+        Provider.Trim().Equals("eodhd", StringComparison.OrdinalIgnoreCase)
+            ? 1 + (FetchFundamentals ? MarketData.EodhdMarketDataProvider.FundamentalsCost : 0)
+            : 0;
 }
 
 public sealed class ScreeningOptions
 {
     public const string Section = "Screening";
-    /// <summary>Local time (HH:mm) on weekdays. Oslo Børs closes 16:20; data is usually settled by 17:30.</summary>
+    /// <summary>
+    /// Local time (HH:mm), every day: weekdays screen the daily group, Saturday and Sunday their own groups.
+    /// Oslo Børs closes 16:20; data is usually settled by 17:30.
+    /// </summary>
     public string RunAt { get; set; } = "17:30";
     public string TimeZone { get; set; } = "Europe/Oslo";
     /// <summary>Instruments whose newest bar is older than this are treated as missing data.</summary>
@@ -51,4 +60,8 @@ public sealed class ScreeningOptions
 
     public TimeOnly ParsedRunAt => TimeOnly.TryParse(RunAt, out var t) ? t : new TimeOnly(17, 30);
     public TimeZoneInfo ParsedTimeZone => TimeZoneInfo.FindSystemTimeZoneById(TimeZone);
+
+    /// <summary>Today in the screening time zone.</summary>
+    public DateOnly LocalToday(TimeProvider clock) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), ParsedTimeZone).DateTime);
 }

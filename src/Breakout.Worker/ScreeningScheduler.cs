@@ -7,8 +7,9 @@ using Microsoft.Extensions.Options;
 namespace Breakout.Worker;
 
 /// <summary>
-/// Runs screening on weekdays after the configured time (catching up after a restart if today's run is
-/// missing), and picks up manual run requests from the web app or Telegram.
+/// Runs screening every day after the configured time (catching up after a restart if today's run is missing),
+/// screening the group for that weekday: Monday–Friday daily, Saturday and Sunday their own groups. Also picks up
+/// manual run requests from the web app or Telegram.
 /// </summary>
 public sealed class ScreeningScheduler(
     IServiceScopeFactory scopes,
@@ -27,7 +28,8 @@ public sealed class ScreeningScheduler(
             await FailInterruptedRuns(db, ct);
         }
 
-        log.LogInformation("Screening scheduled on weekdays at {RunAt} ({TimeZone})", options.Value.RunAt, options.Value.TimeZone);
+        log.LogInformation("Screening scheduled every day at {RunAt} ({TimeZone}): weekdays daily group, Saturday and Sunday weekend groups",
+            options.Value.RunAt, options.Value.TimeZone);
 
         while (!ct.IsCancellationRequested)
         {
@@ -51,9 +53,9 @@ public sealed class ScreeningScheduler(
         var run = await db.ScreeningRuns.Where(r => r.Status == ScreeningRunStatus.Pending)
             .OrderBy(r => r.RequestedAt).FirstOrDefaultAsync(ct);
 
-        if (run is null && await ScheduledRunDue(db, ct))
+        if (run is null && await ScheduledRunDue(db, ct) is { } group)
         {
-            run = new ScreeningRun { Trigger = ScreeningTrigger.Scheduled, Status = ScreeningRunStatus.Pending, RequestedAt = clock.GetUtcNow() };
+            run = new ScreeningRun { Trigger = ScreeningTrigger.Scheduled, Group = group, Status = ScreeningRunStatus.Pending, RequestedAt = clock.GetUtcNow() };
             db.ScreeningRuns.Add(run);
         }
         if (run is null) return;
@@ -61,12 +63,12 @@ public sealed class ScreeningScheduler(
         run.Status = ScreeningRunStatus.Running;
         run.StartedAt = clock.GetUtcNow();
         await db.SaveChangesAsync(ct);
-        log.LogInformation("Screening run {Id} ({Trigger}) started", run.Id, run.Trigger);
+        log.LogInformation("Screening run {Id} ({Trigger}, group {Group}, strategy {StrategyId}) started", run.Id, run.Trigger, run.Group, run.StrategyId?.ToString() ?? "all active");
 
         try
         {
             var job = scope.ServiceProvider.GetRequiredService<ScreeningJob>();
-            var summary = await job.RunAsync(ct);
+            var summary = await job.RunAsync(run.StrategyId, run.Group, ct);
             db.ChangeTracker.Clear();
             db.Attach(run);
             run.Status = ScreeningRunStatus.Completed;
@@ -85,18 +87,19 @@ public sealed class ScreeningScheduler(
         await db.SaveChangesAsync(CancellationToken.None);
     }
 
-    private async Task<bool> ScheduledRunDue(BreakoutDbContext db, CancellationToken ct)
+    /// <summary>Today's group if its scheduled run is due and has not run yet today (any day of the week), else null.</summary>
+    private async Task<ScreeningGroup?> ScheduledRunDue(BreakoutDbContext db, CancellationToken ct)
     {
         var tz = options.Value.ParsedTimeZone;
         var local = TimeZoneInfo.ConvertTime(clock.GetUtcNow(), tz);
-        if (local.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) return false;
-        if (TimeOnly.FromDateTime(local.DateTime) < options.Value.ParsedRunAt) return false;
+        if (TimeOnly.FromDateTime(local.DateTime) < options.Value.ParsedRunAt) return null;
 
         var startOfDayLocal = new DateTimeOffset(local.Date, local.Offset);
-        return !await db.ScreeningRuns.AnyAsync(r =>
+        var alreadyRan = await db.ScreeningRuns.AnyAsync(r =>
             r.Trigger == ScreeningTrigger.Scheduled &&
             r.Status != ScreeningRunStatus.Failed &&
             r.RequestedAt >= startOfDayLocal.ToUniversalTime(), ct);
+        return alreadyRan ? null : ScreeningGroups.ForDay(local.DayOfWeek);
     }
 
     /// <summary>Runs left "Running" by a crash or restart are marked failed so they are not stuck forever.</summary>

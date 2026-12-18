@@ -9,17 +9,20 @@ namespace Breakout.Infrastructure.MarketData;
 
 public sealed record MarketDataUpdateResult(int Instruments, int Failed, int UpToDate, int BarsWritten, int Fundamentals);
 
-/// <summary>Fetches new bars and today's key figures for all active instruments and stores them locally.</summary>
+/// <summary>Fetches new bars and today's key figures for the active instruments in one screening group and stores them locally.</summary>
 public sealed class MarketDataUpdater(
     BreakoutDbContext db,
     IMarketDataProvider provider,
+    ApiCallBudget budget,
     IOptions<MarketDataOptions> options,
     IOptions<ScreeningOptions> screening,
     TimeProvider clock,
     ILogger<MarketDataUpdater> log)
 {
-    // Re-fetch a few recent days so late corrections from the provider are picked up.
-    private const int OverlapDays = 5;
+    // Re-fetch a few recent days so late corrections from the provider are picked up. The fetch starts from the
+    // last *stored* bar and has no end date, so a weekend stock fetched once a week (or after a skipped week)
+    // still gets a gap-free history in a single call.
+    internal const int OverlapDays = 5;
 
     private const string SourceSettingKey = "MarketData.Source";
 
@@ -40,26 +43,31 @@ public sealed class MarketDataUpdater(
             await db.PriceBars.ExecuteDeleteAsync(ct);
             await db.FundamentalSnapshots.ExecuteDeleteAsync(ct);
             await db.StrategyMatchStates.ExecuteDeleteAsync(ct);
-            await db.Strategies.ExecuteUpdateAsync(s => s.SetProperty(x => x.InitialRunCompletedAt, (DateTimeOffset?)null), ct);
+            await db.Strategies.ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.InitialRunCompletedAt, (DateTimeOffset?)null)
+                .SetProperty(x => x.InitializedGroups, ScreeningGroupSet.None), ct);
         }
         if (setting is null) db.AppSettings.Add(new AppSetting { Key = SourceSettingKey, Value = provider.Name });
         else setting.Value = provider.Name;
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<MarketDataUpdateResult> UpdateAsync(CancellationToken ct)
+    /// <summary>Updates the instruments in <paramref name="group"/> only, so each day stays within the provider quota.</summary>
+    public async Task<MarketDataUpdateResult> UpdateAsync(ScreeningGroup group, CancellationToken ct)
     {
         await EnsureSourceAsync(ct);
+        // A restart must not reset today's count (EODHD free plan: 20 calls per day).
+        budget.Restore(await CallUsageStore.LoadAsync(db, ct));
 
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), screening.Value.ParsedTimeZone).DateTime);
-        var instruments = await db.Instruments.Where(i => i.IsActive).OrderBy(i => i.Ticker).ToListAsync(ct);
+        var today = screening.Value.LocalToday(clock);
+        var instruments = await db.Instruments.Where(i => i.IsActive && i.ScreeningGroup == group).OrderBy(i => i.Ticker).ToListAsync(ct);
         var lastDates = await db.PriceBars
             .GroupBy(b => b.InstrumentId)
             .Select(g => new { g.Key, Last = g.Max(b => b.Date) })
             .ToDictionaryAsync(x => x.Key, x => x.Last, ct);
         var hasFundamentalsToday = (await db.FundamentalSnapshots
             .Where(f => f.AsOf == today).Select(f => f.InstrumentId).ToListAsync(ct)).ToHashSet();
-        var lastTradingDay = LastWeekday(today);
+        var lastTradingDay = ScreeningGroups.LastTradingDay(today);
 
         int failed = 0, upToDate = 0, bars = 0, fundamentals = 0;
         foreach (var instrument in instruments)
@@ -98,6 +106,7 @@ public sealed class MarketDataUpdater(
 
                 if (barsCurrent) upToDate++;
                 else if (fetched.Count == 0) failed++;
+                await CallUsageStore.StageAsync(db, budget.Snapshot(), ct);
                 await db.SaveChangesAsync(ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -108,19 +117,13 @@ public sealed class MarketDataUpdater(
                 db.ChangeTracker.Clear();
             }
         }
+        await CallUsageStore.StageAsync(db, budget.Snapshot(), ct);
+        await db.SaveChangesAsync(ct);
 
-        log.LogInformation("Market data ({Provider}): {Count} instruments, {UpToDate} already up to date, {Failed} without data, {Bars} bars, {Fund} fundamentals",
-            provider.Name, instruments.Count, upToDate, failed, bars, fundamentals);
+        log.LogInformation("Market data ({Provider}, group {Group}): {Count} instruments, {UpToDate} already up to date, {Failed} without data, {Bars} bars, {Fund} fundamentals",
+            provider.Name, group, instruments.Count, upToDate, failed, bars, fundamentals);
         return new MarketDataUpdateResult(instruments.Count, failed, upToDate, bars, fundamentals);
     }
-
-    /// <summary>Most recent weekday on or before <paramref name="day"/>. Holidays are not known, so a holiday costs one extra call.</summary>
-    internal static DateOnly LastWeekday(DateOnly day) => day.DayOfWeek switch
-    {
-        DayOfWeek.Saturday => day.AddDays(-1),
-        DayOfWeek.Sunday => day.AddDays(-2),
-        _ => day,
-    };
 
     private async Task<int> UpsertBars(int instrumentId, IReadOnlyList<DailyBar> fetched, CancellationToken ct)
     {

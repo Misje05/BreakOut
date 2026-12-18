@@ -28,9 +28,14 @@ public static class SignalFormatter
     /// <summary>"Equinor (EQNR) · Ned 31 % fra topp · P/E 7,2 · MC 720 mrd"</summary>
     public static string FormatMatch(Instrument instrument, EvaluationResult result)
     {
-        var parts = result.Conditions.Select(FormatActual).Where(p => p is not null);
-        return string.Join(" · ", new[] { $"{instrument.Name} ({instrument.Ticker})" }.Concat(parts!));
+        var details = FormatDetails(result);
+        var name = $"{instrument.Name} ({instrument.Ticker})";
+        return details.Length == 0 ? name : $"{name} · {details}";
     }
+
+    /// <summary>Just the actual values, e.g. "Ned 31 % fra topp · P/E 7,2".</summary>
+    public static string FormatDetails(EvaluationResult result) =>
+        string.Join(" · ", result.Conditions.Select(FormatActual).OfType<string>());
 
     /// <summary>The instrument's actual value for one condition, e.g. "P/E 7,2".</summary>
     public static string? FormatActual(ConditionResult r)

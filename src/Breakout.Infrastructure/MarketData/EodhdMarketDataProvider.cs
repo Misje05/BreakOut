@@ -20,7 +20,7 @@ public sealed class EodhdMarketDataProvider(
 {
     private const string BaseUrl = "https://eodhd.com/api";
     // EODHD charges 10 API calls per fundamentals request.
-    private const int FundamentalsCost = 10;
+    public const int FundamentalsCost = 10;
     private static readonly Dictionary<string, string> ExchangeCode = new() { ["OSL"] = "OL" };
 
     private bool _fundamentalsUnavailableLogged;

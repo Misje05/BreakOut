@@ -34,7 +34,10 @@ export function SignalsPage({ onError }: { onError: (e: unknown) => void }) {
               {signals.map((s) => (
                 <tr key={s.id}>
                   <td className="nowrap">{fmtDate(s.tradingDate)}</td>
-                  <td>{s.strategyName}</td>
+                  <td>
+                    {s.strategyName}
+                    {s.isInitial && <span className="tag" title="Matchet da strategien ble aktivert, ikke et nytt brudd">Første oversikt</span>}
+                  </td>
                   <td className="nowrap"><strong>{s.ticker}</strong> <span className="muted">{s.instrumentName}</span></td>
                   <td>{s.message.replace(`${s.strategyName}: `, "").split(" · ").slice(1).join(" · ")}</td>
                   <td className="nowrap muted">{s.notifiedAt ? fmtDateTime(s.notifiedAt) : "Ikke sendt"}</td>

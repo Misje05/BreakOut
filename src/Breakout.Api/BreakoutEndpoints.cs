@@ -1,6 +1,7 @@
 using Breakout.Core.Domain;
 using Breakout.Core.Screening;
 using Breakout.Infrastructure.Data;
+using Breakout.Infrastructure.Screening;
 using Microsoft.EntityFrameworkCore;
 
 namespace Breakout.Api;
@@ -14,6 +15,8 @@ public sealed record StrategyDto(
     DateTimeOffset UpdatedAt, List<ConditionDto> Conditions);
 
 public sealed record SetActiveRequest(bool IsActive);
+
+public sealed record RunRequest(ScreeningGroup? Group);
 
 public static class BreakoutEndpoints
 {
@@ -50,6 +53,30 @@ public static class BreakoutEndpoints
             if (s is null) return Results.NotFound();
             var counts = await MatchingCounts(db, ct);
             return Results.Ok(ToDto(s, counts.GetValueOrDefault(s.Id)));
+        });
+
+        strategies.MapGet("/{id:int}/matches", async (int id, CurrentMatchService matches, CancellationToken ct) =>
+        {
+            // Match set from the last screening run; numbers recomputed from stored data (no provider calls).
+            var m = await matches.GetAsync(id, ct);
+            if (m is null) return Results.NotFound();
+            return Results.Ok(new
+            {
+                StrategyId = m.Strategy.Id,
+                m.Strategy.Name,
+                m.Strategy.IsActive,
+                m.HasRun,
+                Matches = m.Matches.OrderBy(x => x.Instrument.Ticker).Select(x => new
+                {
+                    InstrumentId = x.Instrument.Id,
+                    x.Instrument.Ticker,
+                    x.Instrument.Name,
+                    Details = SignalFormatter.FormatDetails(x.Result),
+                    x.Since,
+                    Group = x.Instrument.ScreeningGroup,
+                    x.PriceDate,
+                }),
+            });
         });
 
         strategies.MapPost("/", async (StrategyRequest req, BreakoutDbContext db, TimeProvider clock, CancellationToken ct) =>
@@ -114,7 +141,7 @@ public static class BreakoutEndpoints
                 {
                     s.Id, s.StrategyId, StrategyName = s.Strategy!.Name,
                     s.Instrument!.Ticker, InstrumentName = s.Instrument.Name,
-                    s.TriggeredAt, s.TradingDate, s.Message, s.NotifiedAt,
+                    s.TriggeredAt, s.TradingDate, s.Message, s.NotifiedAt, s.IsInitial,
                 })
                 .ToListAsync(ct));
 
@@ -126,17 +153,30 @@ public static class BreakoutEndpoints
             var instruments = await db.Instruments.OrderBy(i => i.Ticker).ToListAsync(ct);
             return instruments.Select(i => new
             {
-                i.Id, i.Ticker, i.Name, i.Exchange, i.IsActive,
+                i.Id, i.Ticker, i.Name, i.Exchange, i.IsActive, Group = i.ScreeningGroup,
                 LastBarDate = lastBars.TryGetValue(i.Id, out var lb) ? lb.Last : (DateOnly?)null,
                 BarCount = lastBars.TryGetValue(i.Id, out var lb2) ? lb2.Count : 0,
             });
         });
 
-        api.MapPost("/screening/run", async (BreakoutDbContext db, TimeProvider clock, CancellationToken ct) =>
+        // What running a group would cost in provider calls, and today's default group.
+        api.MapGet("/screening/estimate", async (ScreeningGroup? group, CallEstimator estimator, CancellationToken ct) =>
+        {
+            var today = estimator.TodayGroup();
+            var e = await estimator.EstimateAsync(group ?? today, ct);
+            return new
+            {
+                e.Group, TodayGroup = today, e.Instruments, e.ToFetch, e.Needed, e.Used, e.Limit, e.Remaining, e.Shortfall,
+                Text = e.Describe(),
+            };
+        });
+
+        api.MapPost("/screening/run", async (RunRequest? req, BreakoutDbContext db, CallEstimator estimator, TimeProvider clock, CancellationToken ct) =>
         {
             if (await db.ScreeningRuns.AnyAsync(r => r.Status == ScreeningRunStatus.Pending || r.Status == ScreeningRunStatus.Running, ct))
                 return Results.Problem("En screening står allerede i kø eller kjører.", statusCode: 409);
-            var run = StrategyCommands.RequestManualRun(db, clock);
+            // Default: today's group (weekdays daily, Saturday/Sunday the weekend groups).
+            var run = StrategyCommands.RequestManualRun(db, clock, req?.Group ?? estimator.TodayGroup());
             await db.SaveChangesAsync(ct);
             return Results.Accepted($"/api/screening/runs", new { run.Id });
         });
@@ -145,7 +185,7 @@ public static class BreakoutEndpoints
             await db.ScreeningRuns.OrderByDescending(r => r.RequestedAt).Take(10)
                 .Select(r => new
                 {
-                    r.Id, Trigger = r.Trigger.ToString(), Status = r.Status.ToString(),
+                    r.Id, Trigger = r.Trigger.ToString(), Status = r.Status.ToString(), r.Group,
                     r.RequestedAt, r.StartedAt, r.CompletedAt, r.Summary, r.Error,
                 })
                 .ToListAsync(ct));

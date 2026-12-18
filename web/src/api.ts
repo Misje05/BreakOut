@@ -20,6 +20,10 @@ export interface Condition {
   period: number | null;
 }
 
+export type ScreeningGroup = "Daily" | "Saturday" | "Sunday";
+
+export const GROUP_LABEL: Record<ScreeningGroup, string> = { Daily: "Hverdag", Saturday: "Lørdag", Sunday: "Søndag" };
+
 export interface Strategy {
   id: number;
   name: string;
@@ -46,6 +50,25 @@ export interface SignalRow {
   tradingDate: string;
   message: string;
   notifiedAt: string | null;
+  isInitial: boolean;
+}
+
+export interface StrategyMatchRow {
+  instrumentId: number;
+  ticker: string;
+  name: string;
+  details: string;
+  since: string;
+  group: ScreeningGroup;
+  priceDate: string | null;
+}
+
+export interface StrategyMatches {
+  strategyId: number;
+  name: string;
+  isActive: boolean;
+  hasRun: boolean;
+  matches: StrategyMatchRow[];
 }
 
 export interface InstrumentRow {
@@ -54,6 +77,7 @@ export interface InstrumentRow {
   name: string;
   exchange: string;
   isActive: boolean;
+  group: ScreeningGroup;
   lastBarDate: string | null;
   barCount: number;
 }
@@ -62,11 +86,25 @@ export interface ScreeningRunRow {
   id: number;
   trigger: "Scheduled" | "Manual";
   status: "Pending" | "Running" | "Completed" | "Failed";
+  group: ScreeningGroup;
   requestedAt: string;
   startedAt: string | null;
   completedAt: string | null;
   summary: string | null;
   error: string | null;
+}
+
+export interface CallEstimate {
+  group: ScreeningGroup;
+  todayGroup: ScreeningGroup;
+  instruments: number;
+  toFetch: number;
+  needed: number;
+  used: number;
+  limit: number;
+  remaining: number;
+  shortfall: number;
+  text: string;
 }
 
 export class UnauthorizedError extends Error {}
@@ -105,11 +143,14 @@ export const api = {
   updateStrategy: (id: number, s: StrategyInput) => request<Strategy>("PUT", `/api/strategies/${id}`, s),
   setActive: (id: number, isActive: boolean) => request<void>("PUT", `/api/strategies/${id}/active`, { isActive }),
   deleteStrategy: (id: number) => request<void>("DELETE", `/api/strategies/${id}`),
+  matches: (id: number) => request<StrategyMatches>("GET", `/api/strategies/${id}/matches`),
 
   signals: () => request<SignalRow[]>("GET", "/api/signals?take=100"),
   instruments: () => request<InstrumentRow[]>("GET", "/api/instruments"),
   runs: () => request<ScreeningRunRow[]>("GET", "/api/screening/runs"),
-  runNow: () => request<{ id: number }>("POST", "/api/screening/run"),
+  estimate: (group?: ScreeningGroup) =>
+    request<CallEstimate>("GET", `/api/screening/estimate${group ? `?group=${group}` : ""}`),
+  runNow: (group?: ScreeningGroup) => request<{ id: number }>("POST", "/api/screening/run", { group: group ?? null }),
 };
 
 const dateTime = new Intl.DateTimeFormat("nb-NO", { dateStyle: "short", timeStyle: "short" });

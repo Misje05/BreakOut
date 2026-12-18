@@ -9,6 +9,8 @@ public class Instrument
     /// <summary>Exchange code. Only "OSL" (Oslo Børs) is supported for now.</summary>
     public string Exchange { get; set; } = "OSL";
     public bool IsActive { get; set; } = true;
+    /// <summary>Which day(s) the instrument is fetched and screened. See <see cref="ScreeningGroups"/>.</summary>
+    public ScreeningGroup ScreeningGroup { get; set; } = ScreeningGroup.Daily;
 }
 
 public class PriceBar
@@ -46,6 +48,8 @@ public class Strategy
     /// of current matches; later runs only alert on non-match → match transitions.
     /// </summary>
     public DateTimeOffset? InitialRunCompletedAt { get; set; }
+    /// <summary>Groups that have had their first overview. Each group gets its own, see <see cref="ScreeningGroups.NeedsInitialRun"/>.</summary>
+    public ScreeningGroupSet InitializedGroups { get; set; }
     public List<Condition> Conditions { get; set; } = [];
 }
 
@@ -87,12 +91,21 @@ public class Signal
     public DateOnly TradingDate { get; set; }
     public required string Message { get; set; }
     public DateTimeOffset? NotifiedAt { get; set; }
+    /// <summary>
+    /// Part of the first overview when a strategy (or its rules) is activated, not a non-match → match transition.
+    /// Shown in signal lists, but excluded from hit-rate statistics.
+    /// </summary>
+    public bool IsInitial { get; set; }
 }
 
 public class ScreeningRun
 {
     public long Id { get; set; }
     public ScreeningTrigger Trigger { get; set; }
+    /// <summary>Set when a manual run covers one strategy only; null means all active strategies.</summary>
+    public int? StrategyId { get; set; }
+    /// <summary>The instrument group this run fetches and screens.</summary>
+    public ScreeningGroup Group { get; set; }
     public ScreeningRunStatus Status { get; set; }
     public DateTimeOffset RequestedAt { get; set; }
     public DateTimeOffset? StartedAt { get; set; }

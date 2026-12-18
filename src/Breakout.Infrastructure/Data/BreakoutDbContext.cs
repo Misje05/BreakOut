@@ -87,6 +87,7 @@ public class BreakoutDbContext(DbContextOptions<BreakoutDbContext> options) : Db
         {
             e.HasIndex(x => x.Status);
             e.HasIndex(x => x.RequestedAt);
+            e.HasOne<Strategy>().WithMany().HasForeignKey(x => x.StrategyId).OnDelete(DeleteBehavior.SetNull);
         });
     }
 }

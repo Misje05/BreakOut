@@ -13,6 +13,7 @@ public static class StrategyCommands
     public static async Task ResetMatchStateAsync(BreakoutDbContext db, Strategy strategy, CancellationToken ct)
     {
         strategy.InitialRunCompletedAt = null;
+        strategy.InitializedGroups = ScreeningGroupSet.None;
         await db.StrategyMatchStates.Where(s => s.StrategyId == strategy.Id).ExecuteDeleteAsync(ct);
     }
 
@@ -25,9 +26,11 @@ public static class StrategyCommands
         return exact.Count > 0 ? exact : all.Where(s => s.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
-    public static ScreeningRun RequestManualRun(BreakoutDbContext db, TimeProvider clock)
+    /// <param name="group">Instrument group to fetch and screen; callers default to today's group.</param>
+    /// <param name="strategyId">Run only this strategy (it must be active to be screened); null runs all active strategies.</param>
+    public static ScreeningRun RequestManualRun(BreakoutDbContext db, TimeProvider clock, ScreeningGroup group, int? strategyId = null)
     {
-        var run = new ScreeningRun { Trigger = ScreeningTrigger.Manual, Status = ScreeningRunStatus.Pending, RequestedAt = clock.GetUtcNow() };
+        var run = new ScreeningRun { Trigger = ScreeningTrigger.Manual, Group = group, StrategyId = strategyId, Status = ScreeningRunStatus.Pending, RequestedAt = clock.GetUtcNow() };
         db.ScreeningRuns.Add(run);
         return run;
     }

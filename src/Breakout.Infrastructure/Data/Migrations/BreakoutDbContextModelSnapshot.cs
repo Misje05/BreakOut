@@ -122,6 +122,9 @@ namespace Breakout.Infrastructure.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<int>("ScreeningGroup")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Ticker")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -181,6 +184,9 @@ namespace Breakout.Infrastructure.Data.Migrations
                     b.Property<string>("Error")
                         .HasColumnType("text");
 
+                    b.Property<int>("Group")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset>("RequestedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -188,6 +194,9 @@ namespace Breakout.Infrastructure.Data.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("StrategyId")
                         .HasColumnType("integer");
 
                     b.Property<string>("Summary")
@@ -202,6 +211,8 @@ namespace Breakout.Infrastructure.Data.Migrations
 
                     b.HasIndex("Status");
 
+                    b.HasIndex("StrategyId");
+
                     b.ToTable("ScreeningRuns");
                 });
 
@@ -215,6 +226,9 @@ namespace Breakout.Infrastructure.Data.Migrations
 
                     b.Property<int>("InstrumentId")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("IsInitial")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Message")
                         .IsRequired()
@@ -257,6 +271,9 @@ namespace Breakout.Infrastructure.Data.Migrations
 
                     b.Property<DateTimeOffset?>("InitialRunCompletedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("InitializedGroups")
+                        .HasColumnType("integer");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
@@ -345,6 +362,14 @@ namespace Breakout.Infrastructure.Data.Migrations
                         .HasForeignKey("InstrumentId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Breakout.Core.Domain.ScreeningRun", b =>
+                {
+                    b.HasOne("Breakout.Core.Domain.Strategy", null)
+                        .WithMany()
+                        .HasForeignKey("StrategyId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("Breakout.Core.Domain.Signal", b =>

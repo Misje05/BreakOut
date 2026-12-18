@@ -1,0 +1,66 @@
+Add weekend stock rotation, Telegram buttons and /matcher
+
+Telegram inline keyboards
+- /kjor, /pause and /fortsett without an argument show one button per
+  strategy; /kjor also offers "Alle aktive". With an argument they work
+  as before, and ambiguous names now get buttons instead of a list.
+- The bot receives CallbackQuery updates, checks the whitelist for them
+  and always answers with AnswerCallbackQuery. Choice prompts are
+  replaced by the result so a button cannot be pressed twice.
+- Callback data is "action:id" (BotCallback in Core, with tests).
+
+Single-strategy runs
+- ScreeningRun.StrategyId (nullable, SET NULL on delete) lets a manual
+  run screen one active strategy through the existing queue, so runs
+  never overlap. The run summary names the strategy.
+- The bot refuses a new run while one is pending or running, like the
+  web API already did.
+
+Current matches (/matcher)
+- New /matcher [strategy]: buttons per active strategy plus
+  "Alle aktive", or a direct answer by name. Lists ticker, name, the
+  actual values (same format as alerts) and "matcher siden dd.MM".
+- /strategier gets a "Vis treff" button per strategy with matches.
+- Web app: click "N treff nå" on a strategy to see the same list,
+  served by GET /api/strategies/{id}/matches.
+- The match set comes from the last screening run; numbers are
+  recomputed from stored prices and key figures, never fetched.
+- Data loading moved from ScreeningJob into ScreeningDataLoader, shared
+  by the job, the bot and the API via CurrentMatchService. The api
+  container mounts key-figures.csv and fx-rates.csv read-only.
+
+First-overview signals
+- The first run of a strategy stores its current matches as Signal rows
+  with IsInitial = true, so /signaler and the web app are not empty
+  after activation. They are marked in both and are meant to be
+  excluded from hit-rate statistics.
+
+Weekend rotation (56 stocks within 20 calls per day)
+- The universe file gets a group column: daily (20 stocks, Mon-Fri),
+  saturday (18) and sunday (18). Missing or empty means daily, so old
+  files still work. Parsing moved to Core (UniverseFile) with tests; the
+  api warns at startup if a group needs more calls than the daily limit.
+- Instrument.ScreeningGroup and ScreeningRun.Group. The scheduler runs
+  every day and picks the group from the weekday; the "already ran today"
+  check and catch-up after restart work for all seven days.
+- MarketDataUpdater and ScreeningJob only fetch and evaluate the run's
+  group, so a weekend stock's week-old price never produces a signal or
+  changes match state on a weekday. The fetch starts at the last stored
+  bar with no end date, so one call fills any gap.
+- Each group gets its own first overview per strategy
+  (Strategy.InitializedGroups); strategies that already ran are marked
+  as initialised for daily by the migration.
+- Views (/matcher, web match list) allow weekend stocks one extra week
+  of age and show "kurs fra dd.MM"; screening keeps MaxBarAgeDays.
+- Provider call usage is persisted in AppSettings (MarketData.CallsUsed)
+  and restored on start, so a worker restart cannot exceed the quota.
+- /kjor and "Kjør screening nå" run today's group by default. Another
+  group can be chosen after a confirmation showing calls needed and left
+  today (GET /api/screening/estimate, CallEstimator).
+- Web app: group selector on the run panel and a group column on the
+  Aksjer tab. The api gets the non-secret MarketData settings.
+
+Migrations: AddScreeningRunStrategy, AddSignalIsInitial, AddScreeningGroups.
+Tests: 104 passing.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

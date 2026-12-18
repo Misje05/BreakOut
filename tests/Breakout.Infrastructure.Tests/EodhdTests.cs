@@ -90,10 +90,32 @@ public class ApiCallBudgetTests
         Assert.False(budget.TryConsume());
     }
 
-    [Theory]
-    [InlineData("2026-12-14", "2026-12-14")] // Monday
-    [InlineData("2026-12-19", "2026-12-18")] // Saturday → Friday
-    [InlineData("2026-12-20", "2026-12-18")] // Sunday → Friday
-    public void Last_weekday(string day, string expected) =>
-        Assert.Equal(DateOnly.Parse(expected), MarketDataUpdater.LastWeekday(DateOnly.Parse(day)));
+    [Fact]
+    public void Restored_usage_survives_a_restart_on_the_same_day_only()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.Zero));
+        var before = new ApiCallBudget(20, clock);
+        for (var i = 0; i < 18; i++) before.TryConsume();
+        var stored = before.Snapshot();
+
+        var after = new ApiCallBudget(20, clock); // new process
+        after.Restore(stored);
+        Assert.Equal(18, after.Used);
+        Assert.True(after.TryConsume(2));
+        Assert.False(after.TryConsume());
+
+        var nextDay = new ApiCallBudget(20, new FakeTimeProvider(clock.GetUtcNow().AddDays(1)));
+        nextDay.Restore(stored);
+        Assert.Equal(0, nextDay.Used);
+    }
+
+    [Fact]
+    public void Restore_never_lowers_the_count()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.Zero));
+        var budget = new ApiCallBudget(20, clock);
+        for (var i = 0; i < 5; i++) budget.TryConsume();
+        budget.Restore(new Breakout.Core.Domain.CallUsage(new DateOnly(2026, 12, 19), 3));
+        Assert.Equal(5, budget.Used);
+    }
 }

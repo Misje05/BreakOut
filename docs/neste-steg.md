@@ -1,57 +1,51 @@
 # Neste steg – Breakout
 
-*Skrevet 14.12.2026 for å fortsette 15.12.2026.*
+*Oppdatert 18.12.2026.*
 
-## Status per 14.12.2026
+## Status per 18.12.2026
 
 **Ferdig og kjører lokalt** (`docker compose`, http://localhost:8080):
-- Regelmotor med 11 betingelser, overgangsvarsler (bare ikke-match → match) og 44 tester som består.
-- Webapp med innlogging, strategibygger, signaler og aksjeliste.
-- Worker med daglig screening hverdager kl. 17:30 og manuell kjøring.
-- **Kursdata:** EODHD gratisplan med egen nøkkel. Gir 20 kall per dag, og 20 aksjer er aktive i `data/oslo-universe.csv`.
-- **Nøkkeltall:** regnes ut fra `data/key-figures.csv` (antall aksjer, EPS og utbytte fra stockanalysis.com 14.12) og `data/fx-rates.csv` (USD 10,05).
-- **Yahoo er fjernet.** Vilkårene forbyr maskinell innhenting, og det finnes ingen søknadsvei.
+- Regelmotor med 11 betingelser og overgangsvarsler (bare ikke-match → match).
+- Webapp med innlogging, strategibygger, signaler, aksjeliste og treffliste per strategi.
+- **Kursdata:** EODHD gratisplan med egen nøkkel, 20 kall per døgn.
+- **Nøkkeltall:** regnes ut fra `data/key-figures.csv` og `data/fx-rates.csv`.
 
-**Ikke gjort:**
-- Telegram er ikke koblet til.
-- Ingenting er committet til git, og repoet har ingen GitHub-remote.
+**Gjort 18.12** (commit-melding: `docs/commits/0002-telegram-buttons-and-matches.txt`, ikke committet ennå):
+- **Telegram-knapper:** `/kjor`, `/pause` og `/fortsett` uten navn viser én knapp per strategi. `/kjor` kan kjøre én strategi eller «Alle aktive».
+- **`/matcher`:** viser hvilke aksjer som matcher nå, med tallene og «matcher siden». `/strategier` har knappen «Vis treff», og webappen viser samme liste når du klikker på «N treff nå».
+- **Første oversikt lagres som signaler** (`IsInitial`, vist med 📋). De skal ikke telles med i treffprosent.
+- **Helgerotasjon:** universet har tre grupper. `daily` har 20 aksjer mandag–fredag, `saturday` har 18 på lørdag og `sunday` har 18 på søndag.
+  - Scheduleren kjører hver dag og bruker gruppen for ukedagen.
+  - Hver kjøring henter og vurderer bare sin egen gruppe.
+  - Hver gruppe får sin egen første oversikt per strategi (`Strategy.InitializedGroups`).
+- **Kvoten** lagres i AppSettings (`MarketData.CallsUsed`), så en omstart ikke gir nye kall samme døgn.
+- **Manuell kjøring** kan velge gruppe og viser først kalloverslaget, både i Telegram og i webappen.
 
-## I morgen, i denne rekkefølgen
+## Følg med på
 
-### 1. Sjekk den automatiske kjøringen (etter 17:30)
-- Åpne fanen **Aksjer** i webappen. Står siste kurs på **15.12.2026**?
-  - **Ja:** EODHD publiserer tidsnok, og det er ingenting å gjøre.
-  - **Nei (står 14.12):** EODHD publiserer etter 17:30. Sett `SCREENING_RUN_AT=21:00` i `.env` og kjør `docker compose up -d` fra `C:\GitHub\BreakOut`.
-- Øverst på siden skal det stå «Planlagt screening · Fullført».
+### Lørdag 19.12 og søndag 20.12: første helgekjøringer
+- **Kvoten:** første kjøring henter ca. 1 års historikk for 18 nye aksjer, altså 18 kall per dag. Sjekk fanen **Aksjer**. Helgeaksjene skal ha siste kurs **18.12** etter sin kjøring.
+- **Telegram:** for hver aktive strategi skal det komme én 📋-melding, «første oversikt for lørdagsgruppen» (og søndagsgruppen dagen etter), ikke en serie «nye treff».
+- **Loggen:** sjekk `docker compose logs worker | grep "group Saturday"`.
 
-### 2. Telegram
-1. Opprett en bot hos **@BotFather** med `/newbot` og kopier tokenet.
-2. Sett `TELEGRAM_BOT_TOKEN=<token>` i `.env`, ikke i chatten.
-3. Claude starter workeren på nytt, du sender en melding til boten, og Claude finner chat-ID-en i loggen og legger den i `TELEGRAM_ALLOWED_CHAT_IDS`.
-4. Test `/strategier`, `/signaler` og `/kjor` fra mobilen, og sjekk at et varsel kommer fram.
+### EODHD publiserer etter 17:30
+- **Hva skjedde 18.12:** den planlagte kjøringen kl. 17:30 fikk ikke dagens kurs. En ny kjøring ett kvarter etter hentet alle 20 aksjene på nytt (20 kall).
+- **Hva du gjør:** sett `SCREENING_RUN_AT=21:00` (eller senere) i `.env` og kjør `docker compose up -d` fra `C:\GitHub\BreakOut`.
+- **Mulig forbedring:** ikke hent en aksje på nytt samme døgn hvis forrige forsøk ikke ga ny kurs. Det sparer kall når EODHD er sen.
 
-### 3. Git og GitHub
-1. Første commit til `main`. `.env` er i `.gitignore` og skal ikke med. Sjekk med `git status` før commit.
-2. Bestem om repoet skal være offentlig nå eller senere (lisensen er AGPL-3.0).
-3. Lag repoet på GitHub og push. CI i `.github/workflows/ci.yml` bygger og tester automatisk.
+## Gjenstår fra oppgavelista
 
-### 4. Onsdag 16.12: aktiver «Fallen kjempe»
-- Gratisplanen ga 250 handelsdager. «Ned fra topp» trenger 252, som er på plass etter onsdagens kjøring.
-- Aktiver strategien i webappen. Første kjøring sender en oversikt over hva som matcher, og deretter kommer bare nye treff.
+1. **Kursgraf på varsler:** knappene «3 mnd» og «1 år» og `/graf <ticker>`, med PNG fra lagrede kurser.
+2. **Signalhistorikk per dag:** `/signaler 16.12`, «i dag» og knappene «I dag», «I går» og «Siste 7 dager».
+3. **Volumhopp:** ny betingelse, dagens volum i prosent av snittet over N dager.
+4. **«Dip i opptrend»:** malen **«Oversolgt i opptrend»** finnes allerede i `DatabaseInitializer` med nøyaktig de reglene: kurs over SMA200 (avstand > 0 %) og RSI(14) < 30. Bestem om den skal få nytt navn eller beholdes.
+5. **Backtesting og treffprosent:** `/treff` og webvisning. Utelat signaler med `IsInitial`.
+6. **README:** veikartet med AI-agenten «på is».
 
 ## Kjente forhold å huske
 
 - **Aker har P/E 2,6** på grunn av engangsgevinster, og vil feilaktig treffe regler med lav P/E.
-- **Nøkkeltall må oppdateres** etter hver kvartalsrapport, neste gang etter Q4-rapportene i februar 2027. USD-kursen i `data/fx-rates.csv` bør også oppdateres av og til.
-- **Kvotetelleren** for EODHD ligger i minnet. Restartes workeren flere ganger samme dag, kan den kalle på nytt, men EODHDs egen sperre (402/429) stopper det.
-- **Ufarlig støy i loggene:** `libgssapi_krb5.so.2`-advarsel og en «Failed executing DbCommand» første gang databasen migreres.
-- **Bytter du datakilde** (`demo` ↔ `eodhd`), slettes lagrede kurser automatisk, så demo-data aldri blandes med ekte.
-
-## Senere (veikart steg 2 og videre)
-
-- Endre strategier med knapper i Telegram (`/strategier` → velg → endre grense).
-- Oppsettsveiviser i webappen ved første oppstart.
-- Ferdige Docker-images på ghcr.io.
-- Flere strategimaler.
-- Eventuelt betalt EODHD-plan for flere aksjer (fjern `#` i universet og sett `EODHD_DAILY_CALL_LIMIT`).
-- Steg 3: AI-agent med egen nøkkel (BYOK) for nyhetsoppsummeringer.
+- **Nøkkeltall må oppdateres** etter hver kvartalsrapport, neste gang etter Q4-rapportene i februar 2027. Helgeaksjene har ingen rader i `data/key-figures.csv` ennå, så P/E, markedsverdi og utbytte mangler for dem.
+- **Feiler en planlagt kjøring**, prøves den igjen hvert 10. sekund samme dag. Kvoten stopper nye kall, men loggen kan bli støyete.
+- **Ufarlig støy i loggene:** `libgssapi_krb5.so.2`-advarsel.
+- **Bytter du datakilde** (`demo` ↔ `eodhd`), slettes lagrede kurser og alle første oversikter nullstilles.

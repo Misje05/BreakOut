@@ -1,7 +1,7 @@
 # Commit-meldinger
 
 Ferdigskrevne commit-meldinger, én fil per commit, nummerert i rekkefølge.
-Claude skriver meldingen, og du committer selv.
+Claude skriver meldingen, og du committer selv. Én fil per større arbeidsøkt.
 
 ## Slik committer du
 
@@ -20,7 +20,8 @@ Bytt ut filnavnet med den nyeste filen i tabellen under.
 
 | Nr   | Fil                                                  | Dato       | Status       |
 |------|------------------------------------------------------|------------|--------------|
-| 0001 | [0001-forste-versjon.txt](0001-forste-versjon.txt)   | 14.12.2026 | Ikke committet |
+| 0001 | [0001-forste-versjon.txt](0001-forste-versjon.txt)   | 14.12.2026 | Committet    |
+| 0002 | [0002-telegram-buttons-and-matches.txt](0002-telegram-buttons-and-matches.txt) | 18.12.2026 | Ikke committet |
 
 Når du har committet, kan du endre status til «Committet» (eller la Claude gjøre det neste gang).
 

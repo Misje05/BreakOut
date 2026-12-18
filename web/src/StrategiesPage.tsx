@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type ConditionKindInfo, type Strategy } from "./api.ts";
+import { api, fmtDate, type ConditionKindInfo, type Strategy, type StrategyMatches } from "./api.ts";
 import { StrategyEditor } from "./StrategyEditor.tsx";
 
 type Editing = { mode: "new" } | { mode: "edit"; strategy: Strategy } | null;
@@ -9,6 +9,8 @@ export function StrategiesPage({ onError }: { onError: (e: unknown) => void }) {
   const [kinds, setKinds] = useState<ConditionKindInfo[]>([]);
   const [editing, setEditing] = useState<Editing>(null);
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  const [openMatches, setOpenMatches] = useState<number | null>(null);
+  const [matches, setMatches] = useState<StrategyMatches | null>(null);
 
   const load = useCallback(() => api.strategies().then(setStrategies, onError), [onError]);
 
@@ -22,6 +24,21 @@ export function StrategiesPage({ onError }: { onError: (e: unknown) => void }) {
       await api.setActive(s.id, !s.isActive);
       await load();
     } catch (e) {
+      onError(e);
+    }
+  }
+
+  async function toggleMatches(id: number) {
+    if (openMatches === id) {
+      setOpenMatches(null);
+      return;
+    }
+    setOpenMatches(id);
+    setMatches(null);
+    try {
+      setMatches(await api.matches(id));
+    } catch (e) {
+      setOpenMatches(null);
       onError(e);
     }
   }
@@ -72,7 +89,13 @@ export function StrategiesPage({ onError }: { onError: (e: unknown) => void }) {
                 <div className="strategy-title">
                   <span className={`dot ${s.isActive ? "on" : "off"}`} aria-hidden="true" />
                   <h3>{s.name}</h3>
-                  <span className="muted small">{s.isActive ? `${s.matchingCount} treff nå` : "Pauset"}</span>
+                  {s.isActive && s.matchingCount > 0 ? (
+                    <button className="link-button small" onClick={() => toggleMatches(s.id)} aria-expanded={openMatches === s.id}>
+                      {s.matchingCount} treff nå
+                    </button>
+                  ) : (
+                    <span className="muted small">{s.isActive ? `${s.matchingCount} treff nå` : "Pauset"}</span>
+                  )}
                 </div>
                 <p className="rule">{s.description}</p>
               </div>
@@ -88,10 +111,30 @@ export function StrategiesPage({ onError }: { onError: (e: unknown) => void }) {
                   <button className="ghost" onClick={() => setConfirmDelete(s.id)}>Slett</button>
                 )}
               </div>
+              {openMatches === s.id && <MatchList data={matches} />}
             </li>
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+/** Stocks matching a strategy right now, with fresh numbers from stored data. */
+function MatchList({ data }: { data: StrategyMatches | null }) {
+  if (data === null) return <p className="match-list muted">Laster treff …</p>;
+  if (!data.hasRun) return <p className="match-list muted">{data.name} har ikke kjørt ennå.</p>;
+  if (data.matches.length === 0) return <p className="match-list muted">Ingen aksjer matcher {data.name} nå.</p>;
+  return (
+    <ul className="match-list">
+      {data.matches.map((m) => (
+        <li key={m.instrumentId}>
+          <strong>{m.ticker}</strong> <span className="muted">{m.name}</span>
+          {m.details && <span className="details"> · {m.details}</span>}
+          <span className="muted small"> · matcher siden {fmtDate(m.since)}</span>
+          {m.group !== "Daily" && m.priceDate && <span className="muted small"> · kurs fra {fmtDate(m.priceDate)}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }

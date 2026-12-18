@@ -60,7 +60,9 @@ await using (var scope = app.Services.CreateAsyncScope())
     var db = scope.ServiceProvider.GetRequiredService<BreakoutDbContext>();
     var log = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
     await DatabaseInitializer.MigrateAsync(db, log, CancellationToken.None);
-    await DatabaseInitializer.SeedUniverseAsync(db, app.Configuration["Seed:UniverseFile"] ?? "data/oslo-universe.csv", log, CancellationToken.None);
+    var md = scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<MarketDataOptions>>().Value;
+    await DatabaseInitializer.SeedUniverseAsync(db, app.Configuration["Seed:UniverseFile"] ?? "data/oslo-universe.csv",
+        md.DailyCallLimit, md.CallsPerInstrument, log, CancellationToken.None);
     await DatabaseInitializer.SeedTemplatesAsync(db, TimeProvider.System, CancellationToken.None);
 }
 

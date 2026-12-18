@@ -1,61 +1,69 @@
-ticker,name
-# EODHD gratisplan gir 20 kall per dag (1 kall per aksje), så maks 20 aksjer kan være aktive.
-# Med betalt plan: fjern "# " foran aksjene du vil ha med.
+ticker,name,group
 # Utvalg av aksjer på Oslo Børs (ikke komplett). Rediger fritt: api-tjenesten synkroniserer listen ved oppstart.
+#
+# Kolonnen group bestemmer når aksjen hentes og screenes (tom verdi = daily):
+#   daily    – hver hverdag (mandag–fredag), på SCREENING_RUN_AT
+#   saturday – én gang i uken, lørdag på samme klokkeslett
+#   sunday   – én gang i uken, søndag på samme klokkeslett
+#
+# EODHD gratisplan gir 20 kall per døgn, og hver aksje koster 1 kall. Ingen gruppe kan derfor ha flere enn
+# 20 aksjer (EODHD_DAILY_CALL_LIMIT). Api-loggen advarer ved oppstart hvis en gruppe er for stor.
+# Helgeaksjene får en kurs i uken: de vurderes bare på sin egen dag, så en gammel kurs gir aldri signal på en hverdag.
+#
 # Tickere som fjernes her deaktiveres (historikken beholdes). Linjer som starter med # ignoreres.
-AFG,AF Gruppen
-AKER,Aker
-AKRBP,Aker BP
-# AKSO,Aker Solutions
-# ATEA,Atea
-# AUSS,Austevoll Seafood
-# AUTO,AutoStore Holdings
-# BAKKA,Bakkafrost
-# BNOR,BlueNord
-# BORR,Borr Drilling
-# BOUV,Bouvet
-# BWLPG,BW LPG
-DNB,DNB Bank
-# DNO,DNO
-# DOFG,DOF Group
-# ELK,Elkem
-# ELO,Elopak
-# ENTRA,Entra
-# EPR,Europris
-EQNR,Equinor
-FRO,Frontline
-GJF,Gjensidige Forsikring
-# GSF,Grieg Seafood
-# HAFNI,Hafnia
-# HAUTO,Höegh Autoliners
-# HEX,Hexagon Composites
-# KID,Kid
-# KIT,Kitron
-KOG,Kongsberg Gruppen
-# LSG,Lerøy Seafood Group
-# MING,SpareBank 1 SMN
-MOWI,Mowi
-# MPCC,MPC Container Ships
-# MULTI,Multiconsult
-NAS,Norwegian Air Shuttle
-# NEL,Nel
-NHY,Norsk Hydro
-# NOD,Nordic Semiconductor
-# NONG,SpareBank 1 Nord-Norge
-# OET,Okeanis Eco Tankers
-# OKEA,OKEA
-ORK,Orkla
-# PROT,Protector Forsikring
-SALM,SalMar
-# SATS,SATS
-# SCATC,Scatec
-SBNOR,Sparebanken Norge
-STB,Storebrand
-SUBC,Subsea 7
-TEL,Telenor
-# TGS,TGS
-TOM,Tomra Systems
-VAR,Vår Energi
-# VEI,Veidekke
-# WAWI,Wallenius Wilhelmsen
-YAR,Yara International
+AFG,AF Gruppen,daily
+AKER,Aker,daily
+AKRBP,Aker BP,daily
+DNB,DNB Bank,daily
+EQNR,Equinor,daily
+FRO,Frontline,daily
+GJF,Gjensidige Forsikring,daily
+KOG,Kongsberg Gruppen,daily
+MOWI,Mowi,daily
+NAS,Norwegian Air Shuttle,daily
+NHY,Norsk Hydro,daily
+ORK,Orkla,daily
+SALM,SalMar,daily
+SBNOR,Sparebanken Norge,daily
+STB,Storebrand,daily
+SUBC,Subsea 7,daily
+TEL,Telenor,daily
+TOM,Tomra Systems,daily
+VAR,Vår Energi,daily
+YAR,Yara International,daily
+AKSO,Aker Solutions,saturday
+ATEA,Atea,saturday
+AUSS,Austevoll Seafood,saturday
+AUTO,AutoStore Holdings,saturday
+BAKKA,Bakkafrost,saturday
+BNOR,BlueNord,saturday
+BORR,Borr Drilling,saturday
+BOUV,Bouvet,saturday
+BWLPG,BW LPG,saturday
+DNO,DNO,saturday
+DOFG,DOF Group,saturday
+ELK,Elkem,saturday
+ELO,Elopak,saturday
+ENTRA,Entra,saturday
+EPR,Europris,saturday
+GSF,Grieg Seafood,saturday
+HAFNI,Hafnia,saturday
+HAUTO,Höegh Autoliners,saturday
+HEX,Hexagon Composites,sunday
+KID,Kid,sunday
+KIT,Kitron,sunday
+LSG,Lerøy Seafood Group,sunday
+MING,SpareBank 1 SMN,sunday
+MPCC,MPC Container Ships,sunday
+MULTI,Multiconsult,sunday
+NEL,Nel,sunday
+NOD,Nordic Semiconductor,sunday
+NONG,SpareBank 1 Nord-Norge,sunday
+OET,Okeanis Eco Tankers,sunday
+OKEA,OKEA,sunday
+PROT,Protector Forsikring,sunday
+SATS,SATS,sunday
+SCATC,Scatec,sunday
+TGS,TGS,sunday
+VEI,Veidekke,sunday
+WAWI,Wallenius Wilhelmsen,sunday

@@ -9,10 +9,10 @@ Breakout er en open source, self-hosted aksjescreener. Du definerer strategier s
 ## Slik fungerer det
 
 1. **Lag en strategi** i webappen av betingelser som alle må være oppfylt, for eksempel *Markedsverdi > 50 mrd + Ned fra topp > 30 % + P/E < 10*.
-2. **Workeren screener** universet hver hverdag etter børsslutt (standard 17:30), eller når du ber om det.
+2. **Workeren screener** hver dag etter børsslutt (standard 17:30), eller når du ber om det. Hverdagsgruppen screenes mandag–fredag, og to helgegrupper screenes lørdag og søndag (se [Universet og helgerotasjon](#universet-og-helgerotasjon)).
 3. **Du får varsel** med de faktiske tallene: `🚀 Fallen kjempe: Equinor (EQNR) · MC 720 mrd · Ned 31 % fra topp · P/E 7,2`
 
-Første kjøring av en ny eller endret strategi gir én oversikt over hva som matcher nå. Etter det varsles bare nye treff, så samme aksje ikke varsles hver dag. Screeningen er deterministisk: et signal betyr alltid nøyaktig det regelen sier. Mangler det data for en aksje, regnes det aldri som et treff.
+Første kjøring av en ny eller endret strategi gir én oversikt over hva som matcher nå. Oversikten lagres også i signallisten, merket som «Første oversikt», og telles ikke med i treffstatistikk. Etter det varsles bare nye treff, så samme aksje ikke varsles hver dag. Screeningen er deterministisk: et signal betyr alltid nøyaktig det regelen sier. Mangler det data for en aksje, regnes det aldri som et treff.
 
 | Kategori | Betingelser |
 | --- | --- |
@@ -55,10 +55,13 @@ Boten bruker long polling, så det trengs ingen åpne porter, domene eller VPN. 
 
 | Kommando | Hva den gjør |
 | --- | --- |
-| `/strategier` | Viser strategier, regler og antall treff nå |
-| `/signaler` | Viser de 10 siste signalene |
-| `/pause <navn>` / `/fortsett <navn>` | Pauser eller aktiverer en strategi |
-| `/kjor` | Kjører screening nå |
+| `/strategier` | Viser strategier, regler og antall treff nå, med knappen «Vis treff» for strategier som har treff |
+| `/signaler` | Viser de 10 siste signalene (📋 = første oversikt da strategien ble aktivert) |
+| `/matcher [navn]` | Viser aksjene som matcher nå, med tallene og datoen de begynte å matche. Uten navn får du én knapp per aktiv strategi og «Alle aktive» |
+| `/pause [navn]` / `/fortsett [navn]` | Pauser eller aktiverer en strategi. Uten navn får du knapper |
+| `/kjor [navn]` | Kjører screening nå for dagens gruppe. Uten navn får du knapper for strategiene, «Alle aktive» og «Hverdag / Lørdag / Søndag». En annen gruppe kjøres først når du har sett kalloverslaget og bekreftet |
+
+`/matcher` og «Vis treff» henter ingen nye kurser. Hvilke aksjer som matcher, kommer fra siste screening, og tallene regnes ut fra lagrede kurser og `data/key-figures.csv`. I webappen klikker du på «N treff nå» under en strategi for å se den samme listen.
 
 Uten Telegram lagres signalene likevel og vises i webappen, og varslene skrives til loggen.
 
@@ -83,14 +86,14 @@ Kilden velges med `MARKETDATA_PROVIDER` i `.env`. Breakout leverer ingen data se
 
 | Plan | Pris (sjekk eodhd.com) | Hva virker i Breakout |
 | --- | --- | --- |
-| Free | 0 | 20 kall per dag, ca. 1 års historikk, ingen nøkkeltall. Breakout bruker 1 kall per aksje, så universet er satt til 18 aksjer. |
-| EOD All World | ca. $20/mnd | Alle kurs- og tekniske regler for hele universet. Sett `EODHD_DAILY_CALL_LIMIT=100000` og fjern `#` i universfilen. |
+| Free | 0 | 20 kall per dag, ca. 1 års historikk, ingen nøkkeltall. Breakout bruker 1 kall per aksje: 20 aksjer hver hverdag og 18 + 18 i helgen. |
+| EOD All World | ca. $20/mnd | Alle kurs- og tekniske regler for hele universet. Sett `EODHD_DAILY_CALL_LIMIT=100000`. Da kan alle aksjene settes til `daily` i universfilen. |
 | Fundamentals / All-In-One | ca. $60–100/mnd | Også P/E, markedsverdi og utbytte. Sett `EODHD_FETCH_FUNDAMENTALS=true`. |
 
 - **Studenter** kan få 50 % rabatt i 12 måneder. Se EODHDs side om planer.
 - **Nøkkeltall uten fundamentals-plan:** se [Egne nøkkeltall](#egne-nøkkeltall) under.
 - **Med gratisplanens ett års historikk** kan 52-ukers-regler mangle data de første dagene. Breakout lagrer kursene og bygger opp historikken selv.
-- **Kvotevern:** Breakout teller kall og stopper ved grensen. En ny screening samme dag henter bare aksjer som mangler dagens kurs.
+- **Kvotevern:** Breakout teller kall og stopper ved grensen. Forbruket lagres i databasen, så en omstart av workeren gir ikke nye kall samme døgn. Telleren nullstilles ved midnatt UTC, som hos EODHD. En ny screening samme dag henter bare aksjer som mangler siste handelsdag. Men har EODHD ikke publisert dagens kurs ennå, koster en ny kjøring like mange kall igjen.
 - **Nøkkelen er personlig.** EODHDs personlige planer tillater screening i programvare som kjører bare for deg, men nøkkelen og dataene skal ikke deles. Breakout er ikke tilknyttet EODHD.
 
 ### Egne nøkkeltall
@@ -115,7 +118,23 @@ Uten EODHDs fundamentals-plan regner Breakout ut nøkkeltallene selv, fra siste 
 - `EQNR.csv`: `Date,Open,High,Low,Close,Volume` med datoer som `2026-12-11`
 - `fundamentals.csv`: `Ticker,PeRatio,MarketCap,DividendYieldPct,Currency`, der tomt felt betyr at verdien mangler
 
-**Universet** (hvilke aksjer som screenes) står i [`data/oslo-universe.csv`](data/oslo-universe.csv). Listen er et utvalg, ikke hele børsen. Den bygges inn i api-imaget. Hvis du endrer den, bygger du på nytt med `docker compose up -d --build` (i `~/breakout`).
+## Universet og helgerotasjon
+
+Universet (hvilke aksjer som screenes) står i [`data/oslo-universe.csv`](data/oslo-universe.csv) med kolonnene `ticker,name,group`. Listen er et utvalg, ikke hele børsen. Den bygges inn i api-imaget. Hvis du endrer den, bygger du på nytt med `docker compose up -d --build` (i `~/breakout`).
+
+| `group` | Hentes og screenes | Aksjer nå |
+| --- | --- | --- |
+| `daily` (eller tom) | Mandag–fredag på `SCREENING_RUN_AT` | 20 |
+| `saturday` | Lørdag på samme klokkeslett | 18 |
+| `sunday` | Søndag på samme klokkeslett | 18 |
+
+- **Kvoten:** ingen gruppe kan ha flere aksjer enn `EODHD_DAILY_CALL_LIMIT` (20 på gratisplanen). Med `EODHD_FETCH_FUNDAMENTALS=true` koster hver aksje 11 kall. Api-loggen advarer ved oppstart hvis en gruppe er for stor.
+- **Helgeaksjene får én kurs i uken**, sluttkursen fra fredag. Ett kall henter alt siden forrige lagrede kurs, så historikken blir uten hull, også om en helg hoppes over.
+- **Hver kjøring vurderer bare sin egen gruppe.** En helgeaksje med en uke gammel kurs vurderes aldri på en hverdag. Den kan derfor ikke gi et feilaktig signal eller endre match-tilstand.
+- **Første oversikt per gruppe:** når en strategi aktiveres, gir første kjøring en 📋-oversikt for den gruppen. Helgegruppene får sin egen oversikt første lørdag og søndag, i stedet for en flom av «nye treff».
+- **Visning:** `/matcher` og trefflisten i webappen viser «kurs fra dd.MM» for helgeaksjer, så du ser hvor gammel kursen er. Fanen **Aksjer** viser gruppe og dato for siste kurs.
+- **Er workeren nede en hel lørdag eller søndag**, kjøres den gruppen neste helg. Å ta den igjen dagen etter ville brukt over 20 kall.
+- **Manuell kjøring** (`/kjor` eller «Kjør screening nå») kjører dagens gruppe. Du kan velge en annen gruppe og ser først hvor mange kall det bruker og hvor mange som er igjen i dag.
 
 ## Arkitektur
 

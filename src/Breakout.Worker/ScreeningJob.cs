@@ -5,48 +5,55 @@ using Breakout.Core.Screening;
 using Breakout.Infrastructure;
 using Breakout.Infrastructure.Data;
 using Breakout.Infrastructure.MarketData;
+using Breakout.Infrastructure.Screening;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Breakout.Worker;
 
-public sealed record ScreeningSummary(int Strategies, int Instruments, int NewSignals, int Skipped, string MarketData)
+public sealed record ScreeningSummary(ScreeningGroup Group, int Strategies, int Instruments, int NewSignals, int Skipped, string MarketData, string? OnlyStrategy = null)
 {
     public override string ToString() =>
+        $"{Group.Label()}: " + (OnlyStrategy is null ? "" : $"bare {OnlyStrategy}, ") +
         $"{Strategies} strategier × {Instruments} aksjer, {NewSignals} nye signaler, {Skipped} hoppet over pga. manglende data. {MarketData}";
 }
 
-/// <summary>One screening run: refresh data → evaluate every active strategy → record transitions → alert.</summary>
+/// <summary>
+/// One screening run for one instrument group: refresh that group's data → evaluate active strategies on the group →
+/// record transitions → alert. Instruments in other groups are not touched, so their week-old prices can never
+/// produce a signal or change match state on the wrong day.
+/// </summary>
 public sealed class ScreeningJob(
     BreakoutDbContext db,
     MarketDataUpdater updater,
-    KeyFiguresFile keyFigures,
+    ScreeningDataLoader loader,
     INotifier notifier,
-    IOptions<ScreeningOptions> options,
     TimeProvider clock,
     ILogger<ScreeningJob> log)
 {
-    // Enough for 52-week checks, SMA200 + cross window and a well-converged RSI.
-    private const int BarsToLoad = 400;
     private const int MaxSummaryLines = 40;
 
-    public async Task<ScreeningSummary> RunAsync(CancellationToken ct)
+    /// <param name="strategyId">Screen only this strategy (if it is active); null screens all active strategies.</param>
+    /// <param name="group">The instrument group to fetch and screen.</param>
+    public async Task<ScreeningSummary> RunAsync(int? strategyId, ScreeningGroup group, CancellationToken ct)
     {
-        var md = await updater.UpdateAsync(ct);
+        var md = await updater.UpdateAsync(group, ct);
         var mdText = $"Kursdata: {md.Instruments - md.Failed}/{md.Instruments} oppdatert.";
 
         var now = clock.GetUtcNow();
-        var tz = options.Value.ParsedTimeZone;
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, tz).DateTime);
-        var oldestAcceptedBar = today.AddDays(-options.Value.MaxBarAgeDays);
+        var today = loader.Today();
 
         var strategies = await db.Strategies.Include(s => s.Conditions)
-            .Where(s => s.IsActive).OrderBy(s => s.Name).ToListAsync(ct);
-        var instruments = await db.Instruments.Where(i => i.IsActive).OrderBy(i => i.Ticker).ToListAsync(ct);
+            .Where(s => s.IsActive && (strategyId == null || s.Id == strategyId)).OrderBy(s => s.Name).ToListAsync(ct);
+        var only = strategyId is null
+            ? null
+            : await db.Strategies.Where(s => s.Id == strategyId).Select(s => s.Name).FirstOrDefaultAsync(ct) ?? $"strategi {strategyId}";
+        // Only this group: other groups keep their state until their own day.
+        var instruments = (await db.Instruments.OrderBy(i => i.Ticker).ToListAsync(ct)).InGroup(group).ToList();
         if (strategies.Count == 0 || instruments.Count == 0)
-            return new ScreeningSummary(strategies.Count, instruments.Count, 0, 0, mdText);
+            return new ScreeningSummary(group, strategies.Count, instruments.Count, 0, 0, mdText, only);
 
-        var data = await LoadData(instruments, oldestAcceptedBar, ct);
+        var data = await loader.LoadAsync(instruments, today, ct);
 
         var alerts = new List<(string Text, List<Signal> Signals)>();
         int newSignals = 0, skipped = 0;
@@ -54,17 +61,20 @@ public sealed class ScreeningJob(
         {
             var states = await db.StrategyMatchStates.Where(s => s.StrategyId == strategy.Id)
                 .ToDictionaryAsync(s => s.InstrumentId, ct);
-            var isInitial = strategy.InitialRunCompletedAt is null;
+            // First run for this group (each group gets its own overview; see ScreeningGroups.NeedsInitialRun).
+            var isInitial = strategy.NeedsInitialRun(group);
             var currentMatches = new List<string>();
             var evaluated = 0;
             var newMatches = new List<(Signal Signal, string Line)>();
+            var initialSignals = new List<Signal>();
+            var conditions = strategy.Conditions.OrderBy(c => c.Position).ToList();
 
             foreach (var instrument in instruments)
             {
-                var (closes, lastDate, fundamentals) = data[instrument.Id];
+                var input = data[instrument.Id];
+                var lastDate = input.LastDate;
                 // Stale or missing prices count as missing data: never a match, and previous state is kept.
-                var input = new InstrumentData(lastDate is null ? [] : closes, fundamentals);
-                var result = StrategyEvaluator.Evaluate(strategy.Conditions, input);
+                var result = StrategyEvaluator.Evaluate(conditions, input.ToEvaluatorInput());
 
                 states.TryGetValue(instrument.Id, out var state);
                 var outcome = TransitionDetector.Detect(state?.IsMatching, result);
@@ -80,20 +90,25 @@ public sealed class ScreeningJob(
                 state.IsMatching = result.Matched;
                 state.LastEvaluatedAt = now;
 
-                if (result.Matched) currentMatches.Add(SignalFormatter.FormatMatch(instrument, result));
+                if (result.Matched)
+                {
+                    var line = SignalFormatter.FormatMatch(instrument, result);
+                    currentMatches.Add(line);
+                    if (isInitial)
+                    {
+                        // Stored so /signaler and the web app show the first overview; flagged so statistics can skip it.
+                        var signal = NewSignal(strategy, instrument, line, lastDate ?? today, now);
+                        signal.IsInitial = true;
+                        db.Signals.Add(signal);
+                        initialSignals.Add(signal);
+                    }
+                }
 
                 if (outcome == TransitionOutcome.NewMatch && !isInitial)
                 {
                     var line = SignalFormatter.FormatMatch(instrument, result);
-                    var signal = new Signal
-                    {
-                        StrategyId = strategy.Id,
-                        InstrumentId = instrument.Id,
-                        TriggeredAt = now,
-                        // Fundamental-only strategies can match without fresh prices.
-                        TradingDate = lastDate ?? today,
-                        Message = $"{strategy.Name}: {line}",
-                    };
+                    // Fundamental-only strategies can match without fresh prices.
+                    var signal = NewSignal(strategy, instrument, line, lastDate ?? today, now);
                     db.Signals.Add(signal);
                     newMatches.Add((signal, line));
                 }
@@ -102,12 +117,12 @@ public sealed class ScreeningJob(
             if (isInitial && evaluated == 0)
             {
                 // No usable data for any stock yet: a "nothing matches" summary would be misleading. Try next run.
-                log.LogWarning("Strategy {Name}: no stock had complete data; initial summary postponed", strategy.Name);
+                log.LogWarning("Strategy {Name}: no stock in group {Group} had complete data; initial summary postponed", strategy.Name, group);
             }
             else if (isInitial)
             {
-                strategy.InitialRunCompletedAt = now;
-                alerts.Add((FormatInitialSummary(strategy, currentMatches), []));
+                strategy.MarkInitialized(group, now);
+                alerts.Add((FormatInitialSummary(strategy, group, currentMatches), initialSignals));
             }
             else if (newMatches.Count == 1)
             {
@@ -139,43 +154,23 @@ public sealed class ScreeningJob(
         }
         await db.SaveChangesAsync(ct);
 
-        return new ScreeningSummary(strategies.Count, instruments.Count, newSignals, skipped, mdText);
+        return new ScreeningSummary(group, strategies.Count, instruments.Count, newSignals, skipped, mdText, only);
     }
 
-    private async Task<Dictionary<int, (IReadOnlyList<decimal> Closes, DateOnly? LastDate, FundamentalSnapshot? Fundamentals)>> LoadData(
-        List<Instrument> instruments, DateOnly oldestAcceptedBar, CancellationToken ct)
+    private static Signal NewSignal(Strategy strategy, Instrument instrument, string line, DateOnly tradingDate, DateTimeOffset now) => new()
     {
-        var result = new Dictionary<int, (IReadOnlyList<decimal>, DateOnly?, FundamentalSnapshot?)>();
-        var manual = await keyFigures.LoadAsync(ct);
-        foreach (var instrument in instruments)
-        {
-            var bars = await db.PriceBars.AsNoTracking()
-                .Where(b => b.InstrumentId == instrument.Id)
-                .OrderByDescending(b => b.Date)
-                .Take(BarsToLoad)
-                .Select(b => new { b.Date, b.Close })
-                .ToListAsync(ct);
-            bars.Reverse();
+        StrategyId = strategy.Id,
+        InstrumentId = instrument.Id,
+        TriggeredAt = now,
+        TradingDate = tradingDate,
+        Message = $"{strategy.Name}: {line}",
+    };
 
-            var fundamentals = await db.FundamentalSnapshots.AsNoTracking()
-                .Where(f => f.InstrumentId == instrument.Id && f.AsOf >= oldestAcceptedBar)
-                .OrderByDescending(f => f.AsOf)
-                .FirstOrDefaultAsync(ct);
-
-            var last = bars.Count > 0 ? bars[^1].Date : (DateOnly?)null;
-            if (last < oldestAcceptedBar) last = null;
-            // Provider fundamentals (paid plans) win; otherwise derive them from the user's own key figures
-            // and the latest close. Never from a stale price.
-            if (fundamentals is null && last is not null)
-                fundamentals = manual.Compute(instrument, bars[^1].Close, last.Value);
-            result[instrument.Id] = (bars.Select(b => b.Close).ToList(), last, fundamentals);
-        }
-        return result;
-    }
-
-    private static string FormatInitialSummary(Strategy strategy, List<string> matches)
+    private static string FormatInitialSummary(Strategy strategy, ScreeningGroup group, List<string> matches)
     {
-        var header = $"📋 {strategy.Name} er aktiv ({SignalFormatter.DescribeStrategy(strategy)}).\n" +
+        var header = (group == ScreeningGroup.Daily
+                         ? $"📋 {strategy.Name} er aktiv ({SignalFormatter.DescribeStrategy(strategy)}).\n"
+                         : $"📋 {strategy.Name}: første oversikt for {group.GroupName()} ({SignalFormatter.DescribeStrategy(strategy)}).\n") +
                      (matches.Count == 0
                          ? "Ingen aksjer matcher nå. Du får varsel når en aksje begynner å matche."
                          : $"Matcher nå: {matches.Count}. Fremover varsles bare nye treff.");

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, fmtDate, type InstrumentRow } from "./api.ts";
+import { api, fmtDate, GROUP_LABEL, type InstrumentRow } from "./api.ts";
 
 export function InstrumentsPage({ onError }: { onError: (e: unknown) => void }) {
   const [rows, setRows] = useState<InstrumentRow[] | null>(null);
@@ -18,7 +18,7 @@ export function InstrumentsPage({ onError }: { onError: (e: unknown) => void }) 
         <h2>Aksjer</h2>
         <input className="search" placeholder="Søk ticker eller navn" value={filter} onChange={(e) => setFilter(e.target.value)} />
       </div>
-      <p className="muted small">Universet styres av <code>data/oslo-universe.csv</code>. Kursdata hentes ved hver screening.</p>
+      <p className="muted small">Universet styres av <code>data/oslo-universe.csv</code>. Hverdagsaksjene hentes mandag–fredag, helgeaksjene én gang i uken (lørdag eller søndag).</p>
       {shown === undefined ? (
         <p className="muted">Laster …</p>
       ) : (
@@ -28,6 +28,7 @@ export function InstrumentsPage({ onError }: { onError: (e: unknown) => void }) 
               <tr>
                 <th>Ticker</th>
                 <th>Navn</th>
+                <th>Gruppe</th>
                 <th>Siste kurs</th>
                 <th className="right">Dager med data</th>
               </tr>
@@ -37,6 +38,7 @@ export function InstrumentsPage({ onError }: { onError: (e: unknown) => void }) 
                 <tr key={r.id} className={r.isActive ? "" : "inactive"}>
                   <td><strong>{r.ticker}</strong></td>
                   <td>{r.name}{!r.isActive && <span className="muted"> (inaktiv)</span>}</td>
+                  <td className="nowrap">{GROUP_LABEL[r.group]}</td>
                   <td className="nowrap">{r.lastBarDate ? fmtDate(r.lastBarDate) : <span className="muted">Ingen data</span>}</td>
                   <td className="right">{r.barCount}</td>
                 </tr>
