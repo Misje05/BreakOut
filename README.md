@@ -53,9 +53,13 @@ docker compose up -d --build
 
 Boten bruker long polling, så det trengs ingen åpne porter, domene eller VPN. Den svarer bare hvitelistede chat-ID-er.
 
+**Meny med knapper:** Send `/start` én gang. Da får du en meny med knappene 📋 Strategier, 🎯 Treff nå, 🔔 Signaler, ▶️ Kjør nå og ❓ Hjelp. Under strategilista ligger undermenyen ⏸ Pause og ▶️ Fortsett (bare de som passer akkurat nå). Du får også et fast tastatur nederst i chatten med «Strategier», «Treff nå», «Signaler» og «Meny». Hver knapp gjør det samme som kommandoen, og svarene har knappen «⬅️ Meny» nederst. Korte svar erstatter menymeldingen, så chatten ikke fylles opp. Lange lister og varsler kommer som nye meldinger. `/meny` viser menyen igjen.
+
 | Kommando | Hva den gjør |
 | --- | --- |
-| `/strategier` | Viser strategier, regler og antall treff nå, med knappen «Vis treff» for strategier som har treff |
+| `/start` / `/meny` | Viser menyen med knapper. `/start` setter også det faste tastaturet |
+| `/hjelp` | Viser alle kommandoene, med menyen under |
+| `/strategier` | Viser strategier, regler og antall treff nå, med knappen «Vis treff» for strategier som har treff, og knappene «Pause» og «Fortsett» |
 | `/signaler` | Viser de 10 siste signalene (📋 = første oversikt da strategien ble aktivert) |
 | `/matcher [navn]` | Viser aksjene som matcher nå, med tallene og datoen de begynte å matche. Uten navn får du én knapp per aktiv strategi og «Alle aktive» |
 | `/pause [navn]` / `/fortsett [navn]` | Pauser eller aktiverer en strategi. Uten navn får du knapper |

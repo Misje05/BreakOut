@@ -1,6 +1,6 @@
 # Neste steg – Breakout
 
-*Oppdatert 18.12.2026.*
+*Oppdatert 22.12.2026.*
 
 ## Status per 18.12.2026
 
@@ -10,7 +10,12 @@
 - **Kursdata:** EODHD gratisplan med egen nøkkel, 20 kall per døgn.
 - **Nøkkeltall:** regnes ut fra `data/key-figures.csv` og `data/fx-rates.csv`.
 
-**Gjort 18.12** (commit-melding: `docs/commits/0002-telegram-buttons-and-matches.txt`, ikke committet ennå):
+**Gjort 22.12** (commit-melding: `docs/commits/0003-telegram-menu.txt`, ikke committet ennå):
+- **Telegram-meny:** `/start`, `/meny` og `/hjelp` viser en meny med knapper. Pause og Fortsett er en undermeny under strategilista. Svarene har «⬅️ Meny» nederst, og korte svar erstatter menymeldingen.
+- **Fast tastatur:** `/start` setter «Strategier», «Treff nå», «Signaler» og «Meny» nederst i chatten.
+- **Prøv selv:** send `/start` til boten og trykk deg gjennom knappene.
+
+**Gjort 18.12** (committet i `c9a6d88`):
 - **Telegram-knapper:** `/kjor`, `/pause` og `/fortsett` uten navn viser én knapp per strategi. `/kjor` kan kjøre én strategi eller «Alle aktive».
 - **`/matcher`:** viser hvilke aksjer som matcher nå, med tallene og «matcher siden». `/strategier` har knappen «Vis treff», og webappen viser samme liste når du klikker på «N treff nå».
 - **Første oversikt lagres som signaler** (`IsInitial`, vist med 📋). De skal ikke telles med i treffprosent.

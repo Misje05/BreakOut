@@ -27,21 +27,50 @@ public sealed class TelegramBotService(
     TimeProvider clock,
     ILogger<TelegramBotService> log) : BackgroundService
 {
+    private const string Welcome =
+        "Breakout følger strategiene dine og varsler når en aksje begynner å matche.\n" +
+        "Velg under, eller bruk tastaturet nederst.";
+
     private const string Help =
         "Breakout – kommandoer:\n" +
+        "/meny – vis menyen med knapper\n" +
         "/strategier – vis strategier og regler\n" +
         "/signaler – siste signaler\n" +
         "/matcher [strategi] – aksjer som matcher nå\n" +
         "/pause [strategi] – sett en strategi på pause\n" +
         "/fortsett [strategi] – aktiver en strategi igjen\n" +
         "/kjor [strategi] – kjør screening nå (dagens gruppe, eller velg gruppe)\n\n" +
-        "Uten strategi får du knapper å velge fra.\n\n" +
+        "Uten strategi får du knapper å velge fra. Tastaturet nederst («Strategier», «Treff nå», " +
+        "«Signaler», «Meny») virker som kommandoene.\n\n" +
         "Breakout er et screeningverktøy og gir ikke investeringsråd.";
 
+    /// <summary>Replies longer than this from a menu button go in a new message instead of replacing the menu.</summary>
+    private const int MaxEditLength = 1500;
+
     /// <summary>One or more messages; the keyboard goes under the last one.</summary>
-    private sealed record Reply(IReadOnlyList<string> Texts, InlineKeyboardMarkup? Keyboard = null)
+    private sealed record Reply(IReadOnlyList<string> Texts, InlineKeyboardMarkup? Keyboard = null, bool IsMenu = false)
     {
         public Reply(string text, InlineKeyboardMarkup? keyboard = null) : this([text], keyboard) { }
+    }
+
+    private static InlineKeyboardMarkup MenuKeyboard() => new(
+        BotMenu.Rows.Select(row => row.Select(i => InlineKeyboardButton.WithCallbackData(i.Label, i.CallbackData)).ToArray()));
+
+    private static Reply Menu(string text) => new([text], MenuKeyboard(), IsMenu: true);
+
+    private static ReplyKeyboardMarkup PersistentKeyboard() => new(
+        BotMenu.KeyboardButtons.Chunk(2).Select(row => row.Select(b => new KeyboardButton(b.Text)).ToArray()))
+    {
+        IsPersistent = true,
+        ResizeKeyboard = true,
+    };
+
+    /// <summary>Adds «⬅️ Meny» as the last row, keeping any other buttons.</summary>
+    private static InlineKeyboardMarkup WithBackButton(InlineKeyboardMarkup? keyboard)
+    {
+        var rows = keyboard?.InlineKeyboard.Select(r => r.ToArray()).ToList() ?? [];
+        rows.Add([InlineKeyboardButton.WithCallbackData(BotMenu.Back.Label, BotMenu.Back.CallbackData)]);
+        return new InlineKeyboardMarkup(rows);
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -55,6 +84,7 @@ public sealed class TelegramBotService(
         {
             await bot.SetMyCommands(
             [
+                new BotCommand { Command = "meny", Description = "Meny med knapper" },
                 new BotCommand { Command = "strategier", Description = "Vis strategier" },
                 new BotCommand { Command = "signaler", Description = "Siste signaler" },
                 new BotCommand { Command = "matcher", Description = "Aksjer som matcher nå" },
@@ -114,31 +144,46 @@ public sealed class TelegramBotService(
         var chatId = message.Chat.Id;
         if (!IsAllowed(chatId, "message")) return;
 
-        var (command, arg) = Parse(text);
-        Reply reply;
+        // Reply-keyboard texts ("Treff nå") are mapped to their command here.
+        var (command, arg) = BotMenu.ParseCommand(text);
+        if (command == "/start")
+        {
+            // A message can carry only one kind of keyboard: the persistent keyboard goes on the welcome,
+            // the inline menu on the next message.
+            await client.SendMessage(chatId, "Hei! " + Welcome, replyMarkup: PersistentKeyboard(), cancellationToken: ct);
+            await client.SendMessage(chatId, "Hva vil du gjøre?", replyMarkup: MenuKeyboard(), cancellationToken: ct);
+            return;
+        }
+
+        var reply = await RunCommand(command, arg, ct);
+        for (var i = 0; i < reply.Texts.Count; i++)
+            await client.SendMessage(chatId, reply.Texts[i],
+                replyMarkup: i == reply.Texts.Count - 1 ? reply.Keyboard : null, cancellationToken: ct);
+    }
+
+    /// <summary>Runs a command as if typed; used by messages, keyboard texts and menu buttons.</summary>
+    private async Task<Reply> RunCommand(string command, string arg, CancellationToken ct)
+    {
         try
         {
-            reply = command switch
+            return command switch
             {
-                "/start" or "/hjelp" or "/help" => new Reply(Help),
+                "/start" or "/meny" or "/menu" => Menu(Welcome),
+                "/hjelp" or "/help" => Menu(Help),
                 "/strategier" => await ListStrategies(ct),
                 "/signaler" => new Reply(await ListSignals(ct)),
                 "/matcher" => await MatchesByName(arg, ct),
                 "/pause" => await SetActiveByName(arg, false, ct),
                 "/fortsett" => await SetActiveByName(arg, true, ct),
                 "/kjor" or "/kjør" => await RunByName(arg, ct),
-                _ => new Reply("Ukjent kommando.\n\n" + Help),
+                _ => Menu("Ukjent kommando.\n\n" + Help),
             };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             log.LogError(ex, "Telegram command {Command} failed", command);
-            reply = new Reply("Noe gikk galt. Se loggen til workeren.");
+            return new Reply("Noe gikk galt. Se loggen til workeren.");
         }
-
-        for (var i = 0; i < reply.Texts.Count; i++)
-            await client.SendMessage(chatId, reply.Texts[i],
-                replyMarkup: i == reply.Texts.Count - 1 ? reply.Keyboard : null, cancellationToken: ct);
     }
 
     private async Task HandleCallback(ITelegramBotClient client, CallbackQuery callback, CancellationToken ct)
@@ -153,7 +198,8 @@ public sealed class TelegramBotService(
         }
 
         var data = BotCallback.TryParse(callback.Data);
-        var isMatchList = data?.Action is BotCallback.Matches or BotCallback.ShowMatches;
+        var menuCommand = BotMenu.TryParseCallback(data);
+        var isMatchList = data?.Action is BotCallback.Matches or BotCallback.ShowMatches || menuCommand == BotMenu.Matches.Command;
         // Buttons under /strategier stay usable; one-off choice prompts are replaced by the result.
         var replaceButtons = data?.Action != BotCallback.ShowMatches;
         Reply result;
@@ -162,6 +208,7 @@ public sealed class TelegramBotService(
             result = data switch
             {
                 null => new Reply("Ukjent knapp. Prøv kommandoen på nytt."),
+                _ when menuCommand is not null => await RunCommand(menuCommand, "", ct),
                 { Action: BotCallback.Run, Argument: BotCallback.AllActive } => new Reply(await RequestRun(null, null, ct)),
                 { Action: BotCallback.Run, StrategyId: { } id } => new Reply(await RunStrategy(id, ct)),
                 { Action: BotCallback.Pause, StrategyId: { } id } => new Reply(await SetActiveById(id, false, ct)),
@@ -181,8 +228,15 @@ public sealed class TelegramBotService(
         }
 
         // Short status texts also go in the toast; match lists only in the chat.
-        var toast = !isMatchList && result.Keyboard is null && result.Texts is [{ Length: <= 200 } only] ? only : null;
+        var toast = !isMatchList && menuCommand is null && result.Keyboard is null && result.Texts is [{ Length: <= 200 } only] ? only : null;
         await TryAnswer(client, callback.Id, toast, ct);
+
+        // Every answer to a button gets «⬅️ Meny» at the bottom, so the menu is one tap away.
+        if (!result.IsMenu) result = result with { Keyboard = WithBackButton(result.Keyboard) };
+
+        // Long lists from the menu go in new messages and leave the menu in place.
+        var isLong = result.Texts.Count > 1 || result.Texts[0].Length > MaxEditLength;
+        if (menuCommand is not null && isLong) replaceButtons = false;
 
         var next = 0;
         // Replace the button message with the result so the same button cannot be pressed twice.
@@ -215,14 +269,6 @@ public sealed class TelegramBotService(
             // Expires after ~15 s; harmless.
             log.LogDebug("AnswerCallbackQuery failed: {Message}", ex.Message);
         }
-    }
-
-    private static (string Command, string Arg) Parse(string text)
-    {
-        var parts = text.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        // "/pause@BreakoutBot Fallen kjempe" → "/pause"
-        var command = parts.Length == 0 ? "" : parts[0].Split('@')[0].ToLowerInvariant();
-        return (command, parts.Length > 1 ? parts[1] : "");
     }
 
     private static InlineKeyboardMarkup StrategyButtons(IEnumerable<Strategy> strategies, string action, string? extraLabel = null, string? extraArgument = null)
@@ -262,6 +308,14 @@ public sealed class TelegramBotService(
                     BotCallback.ForStrategy(BotCallback.ShowMatches, s.Id).ToString()),
             })
             .ToList();
+
+        // Submenu: pause/resume, shown only when there is something to pause or resume.
+        var actions = BotMenu.StrategyActions
+            .Where(i => i == BotMenu.Pause ? strategies.Any(s => s.IsActive) : strategies.Any(s => !s.IsActive))
+            .Select(i => InlineKeyboardButton.WithCallbackData(i.Label, i.CallbackData))
+            .ToArray();
+        if (actions.Length > 0) buttons.Add(actions);
+
         return new Reply(sb.ToString(), buttons.Count == 0 ? null : new InlineKeyboardMarkup(buttons));
     }
 

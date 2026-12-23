@@ -1,0 +1,25 @@
+Add Telegram button menu and persistent keyboard
+
+Menu
+- /start, /meny and /hjelp show an inline menu: Strategier, Treff nå,
+  Signaler, Kjør nå and Hjelp. Pause and Fortsett are a submenu under
+  the strategy list (only the ones that apply). Each button runs the
+  same code as the command without an argument, so the existing
+  choice flows (pick strategy, group, confirm) are reused.
+- Every answer to a button press gets a "⬅️ Meny" button at the bottom.
+  Short answers replace the button message (EditMessageText); long
+  lists from the menu are sent as new messages and leave the menu.
+  Alerts are unchanged.
+- /start also sets a persistent reply keyboard (IsPersistent,
+  ResizeKeyboard) with Strategier, Treff nå, Signaler and Meny. These
+  texts are read as the matching commands.
+- Typed commands work as before, including arguments (/pause fallen).
+  The whitelist covers buttons and keyboard texts as before.
+
+Code
+- BotMenu in Core: menu items (callback "meny:<item>", all far below
+  Telegram's 64-byte limit), keyboard texts and command parsing, moved
+  out of the worker. New BotMenuTests.
+- SetMyCommands includes /meny. Help text and README updated.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
